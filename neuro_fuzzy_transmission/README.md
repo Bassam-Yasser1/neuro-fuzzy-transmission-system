@@ -1,0 +1,374 @@
+# Neuro-Fuzzy Automatic Transmission Simulator
+
+Educational, Nissan-inspired simulation of a generic four-speed automatic sedan. A custom
+NumPy neural network estimates **driver acceleration demand**; a **Mamdani fuzzy controller**
+uses that estimate plus vehicle conditions to decide upshift / maintain / downshift.
+
+> This is **not** a reproduction of any Nissan ECU or factory calibration. All vehicle
+> parameters are generic illustrative values.
+
+## Status
+
+| Track | Step | Content | State |
+|---|---|---|---|
+| A | 1 | Skeleton, configuration, config tests | **done** |
+| A | 2 | Vehicle core (engine, transmission, road, physics) | **done** |
+| A | 3 | Mamdani fuzzy controller | **done** |
+| A | 4 | Hybrid layer + safety layer (placeholder demand estimator) | **done** |
+| A | 5 | Headless loop, automated evaluation, mode tuning | **done** |
+| A | 6 | Pygame app, visuals, audio, settings, results screen | **done** |
+| B | 7-9 | Dataset generation, custom NN, training, swap-in, retune, re-evaluate | pending |
+
+Until Track B is finished the demand estimator is a **placeholder heuristic**
+(`config/hybrid.json` -> `estimator.type = "heuristic"`). Results produced with the placeholder
+are development-only and must not be reported as Neuro-Fuzzy results.
+
+## Setup (Windows)
+
+```bat
+py -3 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+## Running the tests
+
+Tests use `unittest`-style classes, so they run with or without pytest:
+
+```bat
+python -m unittest discover -s tests -t .
+python -m pytest
+```
+
+## Command order (once all steps are implemented)
+
+```bat
+python scripts/generate_dataset.py
+python scripts/train_nn.py
+python scripts/evaluate_nn.py
+python src/main.py
+python scripts/run_automated_evaluation.py
+```
+
+`python src/main.py` launches the driving application (step A.6; `--headless --frames N` runs it without a window for smoke tests). `scripts/run_automated_evaluation.py` and `scripts/tune_modes.py` are implemented (step A.5). The dataset/NN scripts (`generate_dataset.py`, `train_nn.py`, `evaluate_nn.py`) are still stubs that print which step implements them.
+`python scripts/plot_fuzzy.py` (already implemented) writes membership/surface plots and the rule list to `outputs/fuzzy/`.
+
+## Project layout
+
+```
+config/       vehicle.json, fuzzy_controller.json, hybrid.json, app_settings.json
+assets/       images/, audio/, fonts/ (optional; audio falls back to synthesized sound)
+data/         generated/ (datasets), processed/, models/ (trained NN)
+src/          app/ ui/ simulation/ neural_network/ fuzzy/ hybrid/ audio/ evaluation/ utils/
+scripts/      generate_dataset.py train_nn.py evaluate_nn.py run_automated_evaluation.py
+tests/        unit and integration tests
+outputs/      evaluation reports and plots
+```
+
+## Configuration
+
+All tunable values live in `config/` and are loaded by `src/utils/config.py` into typed,
+validated dataclasses. Simulation configs are **strict**: a typo, missing key, unknown key or
+out-of-range value raises `ConfigError` at start-up. `app_settings.json` is **forgiving**: a
+missing or corrupt file falls back to defaults.
+
+| File | Holds |
+|---|---|
+| `vehicle.json` | Mass, wheel radius, ratios, shift timing, post-shift RPM limits (`min_post_shift_rpm`, `coast_downshift_max_rpm`), torque curve, brakes, pedal return rate, fuel model, physics/telemetry rates |
+| `fuzzy_controller.json` | Membership functions, output terms, shift thresholds (+/-20), Eco/Normal/Sport score biases (+15 / 0 / -15) |
+| `hybrid.json` | Demand-estimator type (`heuristic` or `neural_network`), model path, heuristic pedal-rate gain, the six NN input features (fixed order) and clip ranges, safety layer (reversal lockout, history size) |
+| `app_settings.json` | `user`: volume, mute, fullscreen, speed unit. `app`: window size, session limits (default 5 min, range 1-30), default road/mode |
+
+Values marked FIXED in the specification (gear ratios, mass, idle/max RPM, 60 Hz physics, +/-20
+thresholds, feature order, ...) are asserted by the tests. The rule base lives in `src/fuzzy/rules.py` (step A.3).
+
+### Added assumptions (not in the specification)
+
+Air density 1.225 kg/m3, Cd 0.30, frontal area 2.0 m2, Crr 0.012, brake force 9,000 N, torque
+curve peaking at 130 N·m near 3,500 RPM, 45 L tank (display only), minimum post-shift RPM 900,
+standstill threshold 5 km/h, throttle-off downshift RPM limit 2,200 (gradual downshift while braking, see design
+decision 1), shift cooldown 1.2 s, shift duration 0.4 s, torque-converter stall
+2,200 RPM with lock-up at 15 km/h, full torque cut during shifts, Eco/Sport score bias of +/-15 (tuned in A.5, see below),
+telemetry at 20 Hz. Fuel coefficients: 0.8 L/h idle, 0.3 L/h per 1,000 RPM above idle, 0.3 L per
+kWh of engine work. These are illustrative, not calibrated to any real car.
+
+## Vehicle model (step A.2)
+
+Code lives in `src/simulation/` and runs headless (no Pygame needed).
+
+* `road.py` - deterministic City / Highway / Mountain gradient profiles (seeded, lazily
+  generated, smooth blends between segments, always level for the first 300 m, range +/-10 deg).
+  `ConstantGradientRoad` is provided for tests and evaluation scenarios.
+* `engine.py` - ignition OFF -> STARTING -> RUNNING; torque lookup with linear interpolation;
+  throttle scales torque linearly; **no negative torque** (no engine braking); rev limiter at
+  the maximum safe RPM.
+  * Engine load % = 100 x engine torque / peak torque (depends on throttle *and* RPM).
+  * Fuel flow (L/h) = idle flow + friction x (RPM - idle)/1000 + L-per-kWh x engine power (kW).
+* `transmission.py` - four gears; a shift takes `shift_duration_s`, during which the overall
+  ratio blends old -> new and engine torque to the wheels is cut (`shift_torque_factor`).
+  `gear` changes when the shift completes. The minimum time between shifts is measured from
+  the start of the previous shift. Any gear 1-4 can be requested (needed for the standstill
+  reset); the safety layer (step A.4) decides which requests are allowed.
+* `vehicle.py` - fixed-step force model `F_net = F_traction - F_aero - F_rolling - F_grade - F_brake`.
+  * Brake above 5 % pressure suppresses engine torque (pedal conflict policy).
+  * Engine RPM is wheel-coupled through the engaged ratio, floored at idle; below the lock-up
+    speed a torque-converter approximation lets the engine rev above the coupled speed under
+    throttle (launch).
+  * Speed is clamped at 0 (no reverse). A stopped car stays stopped unless the driving force
+    beats rolling resistance, so on a steep downhill (> ~0.7 deg) with no brake it rolls
+    forward; full brake holds it.
+  * RPM may exceed the limit when coasting downhill because no engine braking exists; the
+    evaluation metrics will count such events. Distance uses `distance += v * dt` as specified.
+
+## Fuzzy controller (step A.3)
+
+Code lives in `src/fuzzy/` (pure NumPy, no fuzzy library):
+
+* `membership.py` - vectorised triangle / trapezoid functions (vertical shoulders supported).
+* `rules.py` - the rule base as readable text (`IF demand is low AND rpm is high ... THEN upshift`),
+  parsed into `Rule` objects and validated against the configured terms. Supports `not`.
+* `inference.py` - `FuzzyController`: fuzzify -> rules (AND = min, NOT = 1-mu) -> implication
+  (min/clip) -> aggregation (max) -> centroid over 401 samples. Also `ShiftRequest`
+  (DOWNSHIFT -1 / MAINTAIN 0 / UPSHIFT +1) and `classify(score)` using the +/-20 thresholds.
+
+```python
+fc = FuzzyController(mode="normal")             # or driving_mode=... per call
+score = fc.evaluate(driver_demand=demand, engine_rpm=rpm, engine_load=load,
+                    road_gradient=grade_deg, brake_pressure=brake_pct)   # -100..+100
+request = fc.classify(score)                    # ShiftRequest
+detail = fc.evaluate_detailed(...)              # memberships, rule strengths, aggregated set
+```
+
+Behaviour and decisions:
+
+* Inputs are clamped to their documented ranges; NaN/inf raises `ValueError`.
+* **Driving mode** adds `shift_score_bias` (Eco +15, Normal 0, Sport -15 after the A.5 tuning) to the defuzzified score,
+  then clips to +/-100. Inference is identical in all modes.
+* **Zero area** returns exactly 0 (Maintain, no bias). An implicit **ELSE** rule adds Maintain with
+  strength `1 - max(other rule strengths)`, so uncovered inputs resolve to Maintain.
+* **Uphill + heavy load** inhibits upshifts: each upshift rule carries `@NUH`, which expands to
+  `load is not heavy` / `gradient is not uphill` variants (= NOT(uphill AND heavy) under max).
+  Limitation: on a steep, heavily loaded climb the rule base never asks for an upshift, even at the
+  rev limiter; the engine's rev limiter and the safety layer are the only protection there.
+* **High RPM, high demand** requests an upshift (rule U04) so the engine is not held at the limit;
+  the safety layer (step A.4) still rejects it if the post-shift RPM would be too low.
+* **Braking** never upshifts: every upshift rule requires `brake is low` (fully true up to 5 % pedal,
+  fully false from 20 %; tested over the whole input grid from 20 % brake). With the brake applied
+  (`medium` or `high`) and the engine at low RPM the rule base **requests a downshift** (rules D05/D06):
+  this is what produces the gradual 4-3-2-1 downshift while braking (design decision 1). There is no
+  engine-braking force; the safety layer paces these downshifts gear by gear. **Downhill alone** never
+  causes a downshift (only a low-demand upshift rule).
+* Shift cooldown, shift duration and rejection of unsafe shifts belong to the safety layer (A.4),
+  not to the fuzzy controller.
+* `python scripts/plot_fuzzy.py` regenerates `outputs/fuzzy/` (membership plots, shift-score
+  surfaces for four operating situations, `rules.txt`). Membership shapes are unchanged from the
+  specification's starting values.
+
+## Hybrid layer and shift safety (step A.4)
+
+Code lives in `src/hybrid/` (headless, no Pygame):
+
+* `features.py` - `FeatureExtractor` builds the six ordered NN features (throttle, throttle rate,
+  speed km/h, acceleration, brake, gradient) from the pedals and `VehicleState`, clipped to the
+  ranges in `hybrid.json`. Throttle rate is the finite difference between calls (0 after a reset).
+* `estimators.py` - `predict(features) -> 0..100`. `HeuristicDemandEstimator` (placeholder):
+  `(throttle + gain * max(rate, 0)) * (1 - brake/100)`, gain 0.25. `create_estimator()` raises
+  `NotImplementedError` for `neural_network` until Track B delivers the model.
+* `safety.py` - `ShiftSafetyLayer.decide(request, state)` -> `ShiftDecision`; `register(...)`
+  records the outcome. Check order: engine running -> standstill reset -> shift in progress ->
+  gear bounds -> projected RPM (downshift above max safe RPM = `over_rev`; upshift below the
+  minimum post-shift RPM = `low_post_shift_rpm`) -> throttle-off downshift pacing (a downshift
+  requested with the throttle released is *deferred*, reason `downshift_deferred`, while the lower
+  gear would run above `coast_downshift_max_rpm`; counted as ignored, not rejected) -> minimum time
+  between shifts (`cooldown`) -> reversal lockout.
+* `controller.py` - `HybridController.control(vehicle, throttle, brake)`: features -> estimator ->
+  fuzzy (demand is the `driver_demand` input) -> request -> safety -> `vehicle.request_shift`.
+  Call it once per physics step *before* `vehicle.step(...)`. The same pipeline runs in all modes.
+
+```python
+hc = HybridController(vehicle_cfg, mode="normal")
+out = hc.control(vehicle, throttle_pct, brake_pct)   # HybridOutput: demand, score, request, decision
+vehicle.step(throttle_pct, brake_pct)
+hc.safety.stats()                                    # accepted / rejected / ignored counters
+```
+
+Decisions made in A.4 (all configurable or documented):
+
+* **Reversal lockout (anti-hunting):** after a shift, a shift in the *opposite* direction is
+  rejected for `safety.reversal_lockout_s` (default 3.0 s). Same-direction follow-ups only need
+  the normal 1.2 s cooldown. The standstill reset bypasses both.
+* **Ignored vs rejected:** requests that are simply no-ops (engine not running, a shift already in
+  progress, upshift in 4th / downshift in 1st) are *ignored* and only counted in
+  `ignored_counts`. *Rejected* means a real safety refusal (`over_rev`, `low_post_shift_rpm`,
+  `cooldown`, `reversal_lockout`, `transmission_refused`). A rejection that repeats with the same
+  reason on consecutive steps is counted once (`rejected_counts`); the per-step total is
+  `rejected_steps`. Evaluation (A.5) should report the episode counts.
+* **Engine not running:** the fuzzy controller is skipped (score 0, Maintain) and no shift happens.
+* **Tuning item (resolved in A.5, see below):** with the starting +/-8 biases the three modes were
+  almost indistinguishable at medium and high throttle.
+
+## Headless loop, automated evaluation and mode tuning (step A.5)
+
+Code lives in `src/evaluation/` (headless, no Pygame needed):
+
+* `session.py` - `run_session(vehicle, controller, driver, duration_s, recorder, ...)`: the fixed-step (1/60 s)
+  loop `driver -> HybridController.control -> Vehicle.step -> recorder`. The Pygame session (A.6) reuses
+  the same recorder and controller, with the mouse pedals as the driver.
+* `telemetry.py` - `SessionRecorder` / `SessionResult`. Logs a sample every 3rd physics step (20 Hz, columns in
+  `TELEMETRY_COLUMNS`), always includes the final state, logs every accepted shift as a `ShiftEvent`
+  (operating point that triggered it) and keeps exact per-physics-step counters for time near the RPM limit
+  and RPM-limit violations. Timestamps are simulation time.
+* `metrics.py` - all metrics are computed from the recorded data (definitions in the module docstring):
+  fuel, L/100 km (`N/A` below the configured minimum distance), time-weighted average speed, average RPM
+  (engine running), up/downshifts, standstill resets, rejected requests by reason, direction reversals,
+  shift hunting, rapid repeated shifts, time near the RPM limit, RPM-limit violations, share of moving time
+  in a reasonable RPM window, upshifts under heavy uphill load, upshifts while braking, and the response time
+  (scripted demand change -> first accepted shift in the expected direction). Thresholds are fields of
+  `EvalSettings`.
+* `scenarios.py` - the six required scenarios (below). Drivers are deterministic scripts of time and vehicle
+  state; an optional seeded, low-pass filtered throttle jitter (`--noise`, default 1 %) makes repeats with
+  different seeds differ slightly while a fixed seed reproduces a run bit-for-bit.
+* `runner.py` - runs scenarios x modes x seeds and exports everything (layout below).
+* `tuning.py` - `probe_modes(...)` accelerates the car at constant throttle with a given set of mode biases.
+
+| Scenario | Script | Tests |
+|---|---|---|
+| `gentle_acceleration` | from rest, throttle 8 -> 40 % over 20 s, then settles at 25 % | normal upshifts, smooth acceleration |
+| `aggressive_acceleration` | cruise 60 km/h in 4th, at t = 8 s throttle jumps to 100 % | kick-down response, high load |
+| `steady_cruise` | PI holds 60 km/h for 90 s (starts in 3rd) | stable gear, no hunting |
+| `uphill_climb` | constant +6 deg, 70 % throttle from rest | no premature upshift under load |
+| `downhill` | constant -6 deg from 40 km/h, light throttle, brake keeps ~55 km/h | stability without engine braking |
+| `deceleration_braking` | cruise 100 km/h, release, brake 20 % / coast / 50 % / 80 % to a stop | no upshift while braking |
+
+```bat
+python scripts/run_automated_evaluation.py                      # 6 scenarios x Eco/Normal/Sport, seed 0, plots
+python scripts/run_automated_evaluation.py --seeds 0 1 2 3 4 --no-plots --out outputs/evaluation/my_run
+python scripts/run_automated_evaluation.py --scenarios uphill_climb --modes sport
+python scripts/tune_modes.py --bias 8 15 20                     # how a bias magnitude moves the upshift points
+```
+
+Output (`outputs/evaluation/<heuristic_dev | neural_network>/`): `run_metadata.json` (estimator, seeds,
+settings, SHA-256 prefixes of the three config files, library versions), `summary.csv/.json` (one row per run),
+`summary_stats.csv` (mean/std over seeds, only with more than one seed), `telemetry/<run>.csv` (raw 20 Hz
+telemetry), `runs/<run>.json` (metadata, metrics, every accepted shift, every rejected request) and `plots/`
+(speed, RPM, gear, throttle/brake/demand and fuzzy score per run, plus an Eco-vs-Normal-vs-Sport overlay per
+scenario). The folder name, the plot titles and `run_metadata.json` say **DEVELOPMENT ONLY** while the heuristic
+estimator is configured. Re-run after Track B swaps in the trained NN; the results then go to
+`outputs/evaluation/neural_network/`. The committed `heuristic_dev*` folders are real runs of this code but must
+not be quoted as Neuro-Fuzzy results.
+
+### Mode tuning decision (Eco / Normal / Sport)
+
+Only the per-mode `shift_score_bias` was changed; the membership functions are still exactly the starting
+values of the specification. Measured with `scripts/tune_modes.py` (constant-throttle acceleration from rest,
+speed in km/h at which the upshift happens, Eco / Normal / Sport):
+
+| Throttle | +/-8 (old) 1->2 | +/-15 (new) 1->2 | +/-8 (old) 2->3 | +/-15 (new) 2->3 |
+|---|---|---|---|---|
+| 15 % | 18.7 / 20.0 / 21.6 | 18.0 / 20.0 / 23.3 | 33.7 / 36.0 / 39.0 | 32.4 / 36.0 / 42.0 |
+| 40 % | 39.8 / 40.5 / 41.5 | 39.4 / 40.5 / 42.4 | 71.8 / 73.0 / 74.7 | 71.0 / 73.0 / 76.4 |
+| 100 % | 40.0 / 40.8 / 41.6 | 39.6 / 40.8 / 42.5 | 71.9 / 73.1 / 74.9 | 71.1 / 73.1 / 76.5 |
+
+(Values copied from `python scripts/tune_modes.py --bias 8 15`; rerun it to reproduce them.)
+
+A sweep of 8-22 showed that biases up to about 18 stay stable and ordered. At +/-20 and above Sport starts to
+hunt (8-19 shifts in a minute at some throttle levels) or stops upshifting at all (0 shifts at 70 % throttle),
+and Eco shifts erratically early. **+/-15** was chosen: clear spread at light/medium throttle, with a safety
+margin below the unstable region. `tests/test_evaluation.py::ModeCalibrationTests` guards the ordering, the
+minimum spread and "Sport still upshifts at every throttle level".
+
+**Remaining limitation:** at 40 % throttle and above the modes differ by only about 3 km/h (1st -> 2nd) because
+the upshift there is triggered by the steep "RPM high" membership (4,000 -> 4,800 RPM), which a score offset
+cannot move much. Widening that spread would need membership-function changes (not done; the specification's
+starting memberships were kept).
+
+### Findings from the A.5 scenarios (heuristic estimator, development only)
+
+These are observations from the real runs in `outputs/evaluation/heuristic_dev/`; re-check them after the NN
+is swapped in.
+
+* All six scenarios run without manual input, are bit-identical for a fixed seed, and had no RPM-limit
+  violations, no shift hunting and no upshift while braking in any mode.
+* Kick-down responds within a frame or two after the throttle step in all modes. Sport additionally drops to
+  2nd and then climbs back (one direction reversal, not counted as hunting).
+* Steady cruise at 60 km/h: Eco/Normal settle in 4th (one initial 3->4 shift), Sport stays in 3rd with a higher
+  consumption, as intended for the three calibrations.
+* **Braking to a stop (after the gradual-downshift change, see design decision 1):** braking from 100 km/h the
+  gearbox now steps 4 -> 3 at about 60 km/h, 3 -> 2 at about 39 km/h and 2 -> 1 at about 21 km/h in all three
+  modes (each shift lands the engine at about 2,200 RPM), with no standstill reset, no hunting and no upshift
+  while braking. Under the light 20 % brake phase Eco does not request a downshift at all (its +15 bias keeps
+  the score above -20), Normal/Sport request one but it stays deferred until the lower gear is comfortable.
+  Before the change the car stayed in 4th down to 5 km/h and then jumped to 1st.
+* Uphill: the single 1st -> 2nd upshift happens at about 4,100 RPM, when engine load is just below the fuzzy
+  "heavy" region; no upshift occurs at load >= 70 % on a >= 3 degree gradient.
+
+## Driving application (step A.6)
+
+`python src/main.py` (needs `pygame`; `pip install -r requirements.txt`). Code lives in `src/app/`, `src/ui/` and
+`src/audio/`. Everything is drawn procedurally - no image or font assets are required (system fonts are used when
+available, pygame's bundled font otherwise).
+
+* `app/session.py` - `DrivingSession`: the headless core of the driving screen (no Pygame import). Owns the
+  `Vehicle` on the selected seeded `Road`, the `HybridController` in the selected mode, the two spring-return
+  `Pedal`s and the same `SessionRecorder` the evaluation uses. `advance(real_dt)` runs the fixed 1/60 s physics
+  with a wall-clock accumulator (at most 6 catch-up steps per frame). Pause freezes physics, pedals, timer and
+  statistics; `end()` finalises the recorder and computes the results with `evaluation.metrics.compute_metrics`,
+  from the *actual* elapsed time. `reset()` restarts the same setup.
+* `app/application.py` - `App`: window, fixed 1280 x 720 canvas scaled/letter-boxed to the window or fullscreen
+  (mouse coordinates are mapped back), scene switching, settings persistence, audio manager, main loop.
+  `App(headless=True)` uses SDL's dummy drivers (tests, `--headless`).
+* `app/scenes.py`, `app/driving_scene.py` - Main menu (Start Driving / Settings / Exit), Pre-Drive Setup (road, mode,
+  duration 1-30 min with validation, previous selections prefilled), Driving, Results (Drive Again -> setup, Main
+  Menu), Settings (volume, mute, fullscreen, km/h-mph; saved to `config/app_settings.json`, invalid file -> defaults).
+* `ui/scenery.py`, `ui/car.py` - side-view world: sky, two pre-rendered parallax layers per environment (city
+  skyline/buildings/streetlights/signs, highway hills/trees/guardrail/km signs, mountain peaks/forest/pines/rocks),
+  the road drawn with its **real elevation** (gradient integrated along the distance; the car tilts with the slope),
+  lane markings, rotating wheels, brake lights, headlights when the engine runs.
+* `ui/dashboard.py` - speedometer (unit from settings) and tachometer with redline, gear with pending-shift arrow,
+  throttle / engine load / fuel level bars, road gradient, instantaneous consumption (L/h and L/100 km when moving),
+  the NN demand estimate, the live fuzzy shift score with the +/-20 thresholds and the resulting request, remaining
+  time, engine state pill, PAUSED badge, IGNITION and red END SESSION buttons, and the two independent pedal sliders
+  (drag right; spring return at 250 %/s on release; brake above 5 % cuts engine torque in the vehicle model).
+* `ui/graphs.py` - Speed / RPM / Gear vs time rendered with matplotlib (Agg) into Pygame surfaces for the results screen.
+* `audio/engine_audio.py` - `AudioManager`: ten synthesised four-cylinder loops (800-7,000 RPM) cross-faded by RPM,
+  intensity from throttle and load, a synthesised starter sound, global volume/mute, pause/unpause. If the mixer cannot
+  be opened the app runs silently.
+
+Controls: mouse for the pedals and buttons; **I** ignition on, **O** ignition off, **Esc** pause/resume (pause menu:
+Resume, Reset Session, End Session -> Results), **F11** fullscreen toggle. Every session starts at 0 km/h in 1st gear with
+the ignition OFF.
+
+Tests: `tests/test_app.py` runs headless (dummy SDL drivers) and covers the pedals, the session rules (ignition, pause,
+timer expiry, End button, reset, N/A consumption, gradual braking downshift in-game), units, settings persistence, the
+audio synthesis and a scripted walk through every screen of the real `App` with synthetic mouse/keyboard events.
+
+## Documented design decisions and deviations from the specification
+
+1. **Gradual downshift while braking (team decision, implemented in A.6).** The specification says high
+   brake pressure normally means Maintain. To behave like a real automatic, braking suppresses *upshifts*
+   (all upshift rules need `brake is low`) and the gearbox steps down one gear at a time as speed falls, so
+   the car is in a suitable gear when it stops or re-accelerates. Mechanism: the fuzzy rules D05/D06
+   (`brake is medium|high AND rpm is low -> downshift`) request the downshift; because the fuzzy controller
+   has no gear input, the safety layer paces it: a downshift requested with the throttle released is deferred
+   until the projected RPM in the lower gear is at or below `coast_downshift_max_rpm` (2,200, `vehicle.json`).
+   Kick-downs under throttle are unaffected (limited only by the maximum safe RPM). Cooldown (1.2 s) and the
+   standstill rule still apply. No engine-braking force is added to the physics; the downshift exists only to
+   select the right gear. A pure rule-base solution was rejected because the wide downshift output set makes
+   even a weakly firing downshift rule cross the -20 threshold, which would have shifted 2 -> 1 at ~35 km/h
+   near 3,600 RPM.
+2. **Standstill rule.** Below the standstill speed (5 km/h) with the engine running, the safety
+   layer selects 1st gear directly. This is a safety rule, not a fuzzy decision.
+3. **Placeholder estimator.** The NN is delivered last (Track B). A heuristic with the same
+   interface (`predict(features) -> 0..100`) stands in until then.
+4. **Training-data gearbox.** The offline data generator uses a simple fixed shift schedule
+   (it cannot use the NN-based controller before the NN exists). It is not a game mode.
+5. **Audio.** No recordings are bundled. Engine sound is synthesized with NumPy (no licence
+   issues). Licensed recordings placed in `assets/audio/` (`engine_<rpm>.wav|ogg` loops recorded at a known
+   RPM, optional `start.wav|ogg`) are preferred automatically; the settings screen says which source is active.
+6. **Tests** use `unittest` classes (pytest-compatible).
+
+## Limitations
+
+* Generic illustrative vehicle; no claim of Nissan accuracy.
+* The NN estimates demand from a synthetic dataset; it does not learn an individual driver.
+* Longitudinal dynamics only; no engine braking, tyre slip, ABS or traffic.

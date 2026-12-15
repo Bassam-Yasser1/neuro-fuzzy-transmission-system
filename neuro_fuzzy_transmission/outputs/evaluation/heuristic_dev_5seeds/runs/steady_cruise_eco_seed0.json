@@ -1,0 +1,95 @@
+{
+  "meta": {
+    "scenario": "steady_cruise",
+    "title": "Steady cruise",
+    "description": "Hold 60 km/h with a PI throttle for 90 s.",
+    "tests": "Stable gear selection; no shift hunting.",
+    "mode": "eco",
+    "seed": 0,
+    "throttle_noise_pct": 1.0,
+    "duration_s": 90.0,
+    "gradient_deg": 0.0,
+    "initial_speed_kmh": 60.0,
+    "initial_gear": 3,
+    "scenario_parameters": {
+      "target_kmh": 60,
+      "initial_gear": 3
+    },
+    "estimator": "heuristic",
+    "development_only": true,
+    "physics_hz": 60,
+    "telemetry_rate_hz": 20
+  },
+  "metrics": {
+    "elapsed_s": 89.99999999999618,
+    "distance_km": 1.4961809509978918,
+    "fuel_used_l": 0.0611953230379071,
+    "l_per_100km": 4.090101735160597,
+    "avg_speed_kmh": 59.84720470754289,
+    "max_speed_kmh": 60.56690493804204,
+    "avg_rpm": 1534.1559376329967,
+    "max_rpm": 2195.2405943709705,
+    "total_shifts": 1,
+    "upshifts": 1,
+    "downshifts": 0,
+    "standstill_resets": 0,
+    "direction_reversals": 0,
+    "shift_hunting_events": 0,
+    "rapid_repeated_shifts": 0,
+    "requested_upshifts": 13,
+    "requested_downshifts": 0,
+    "rejected_shift_requests": 0,
+    "rejected_by_reason": {},
+    "time_near_rpm_limit_s": 0.0,
+    "rpm_limit_violation_episodes": 0,
+    "rpm_limit_violation_time_s": 0.0,
+    "time_in_range_pct": 100.0,
+    "upshifts_under_heavy_uphill_load": 0,
+    "upshifts_while_braking": 0,
+    "final_gear": 4,
+    "mean_demand_pct": 27.446744858081146,
+    "response_time_s": null,
+    "response_met": null
+  },
+  "accepted_shifts": [
+    {
+      "time_s": 0.016666666666666666,
+      "from_gear": 3,
+      "to_gear": 4,
+      "direction": 1,
+      "reason": "accepted",
+      "score": 42.23895262832906,
+      "demand_pct": 15.002210652236307,
+      "engine_rpm": 2195.2405943709705,
+      "speed_kmh": 59.998660277314436,
+      "engine_load_pct": 14.208220608681778,
+      "gradient_deg": 0.0,
+      "brake_pct": 0.0,
+      "throttle_pct": 15.002210652236307
+    }
+  ],
+  "rejected_requests": [],
+  "safety_stats": {
+    "accepted_upshifts": 1,
+    "accepted_downshifts": 0,
+    "standstill_resets": 0,
+    "requested_upshifts": 13,
+    "requested_downshifts": 0,
+    "rejected_total": 0,
+    "rejected_by_reason": {},
+    "rejected_steps": 0,
+    "ignored_by_reason": {
+      "shift_in_progress": 12
+    }
+  },
+  "counters": {
+    "elapsed_s": 89.99999999999618,
+    "running_time_s": 89.99999999999618,
+    "near_limit_time_s": 0.0,
+    "rpm_violation_time_s": 0.0,
+    "rpm_violation_steps": 0,
+    "rpm_violation_episodes": 0,
+    "max_rpm": 2195.2405943709705,
+    "physics_steps": 5400
+  }
+}

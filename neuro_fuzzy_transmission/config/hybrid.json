@@ -1,0 +1,61 @@
+{
+  "estimator": {
+    "type": "heuristic",
+    "model_path": "data/models/demand_nn.json",
+    "heuristic_rate_gain": 0.25
+  },
+  "features": [
+    {
+      "name": "throttle_percent",
+      "unit": "%",
+      "clip": [
+        0,
+        100
+      ]
+    },
+    {
+      "name": "throttle_rate_pct_per_s",
+      "unit": "%/s",
+      "clip": [
+        -100,
+        100
+      ]
+    },
+    {
+      "name": "vehicle_speed_kmh",
+      "unit": "km/h",
+      "clip": [
+        0,
+        200
+      ]
+    },
+    {
+      "name": "vehicle_accel_m_s2",
+      "unit": "m/s^2",
+      "clip": [
+        -10,
+        10
+      ]
+    },
+    {
+      "name": "brake_percent",
+      "unit": "%",
+      "clip": [
+        0,
+        100
+      ]
+    },
+    {
+      "name": "road_gradient_deg",
+      "unit": "deg",
+      "clip": [
+        -10,
+        10
+      ]
+    }
+  ],
+  "safety": {
+    "reversal_lockout_s": 3.0,
+    "history_size": 2000
+  }
+}

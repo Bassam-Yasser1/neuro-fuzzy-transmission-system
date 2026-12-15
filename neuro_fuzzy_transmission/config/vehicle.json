@@ -1,0 +1,52 @@
+{
+  "vehicle": {
+    "mass_kg": 1200.0,
+    "wheel_radius_m": 0.29,
+    "drag_coefficient": 0.30,
+    "frontal_area_m2": 2.0,
+    "rolling_resistance_coeff": 0.012,
+    "drivetrain_efficiency": 0.85
+  },
+  "environment": {
+    "air_density_kg_m3": 1.225,
+    "gravity_m_s2": 9.81
+  },
+  "transmission": {
+    "final_drive_ratio": 4.0,
+    "gear_ratios": [2.8, 1.55, 1.0, 0.7],
+    "min_time_between_shifts_s": 1.2,
+    "shift_duration_s": 0.4,
+    "min_post_shift_rpm": 900.0,
+    "coast_downshift_max_rpm": 2200.0,
+    "standstill_speed_kmh": 5.0,
+    "converter_stall_rpm": 2200.0,
+    "converter_lockup_speed_kmh": 15.0,
+    "shift_torque_factor": 0.0
+  },
+  "engine": {
+    "idle_rpm": 800.0,
+    "max_safe_rpm": 6000.0,
+    "start_duration_s": 1.0,
+    "torque_curve_rpm": [800, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000],
+    "torque_curve_nm": [80, 94, 112, 121, 126, 129, 130, 127, 120, 111, 100, 86]
+  },
+  "brakes": {
+    "max_brake_force_n": 9000.0,
+    "torque_cut_brake_percent": 5.0
+  },
+  "controls": {
+    "pedal_return_rate_percent_per_s": 250.0
+  },
+  "fuel": {
+    "idle_fuel_flow_lph": 0.8,
+    "friction_fuel_lph_per_krpm": 0.3,
+    "fuel_per_kwh_l": 0.3,
+    "tank_capacity_l": 45.0,
+    "initial_fuel_l": 40.0
+  },
+  "simulation": {
+    "physics_hz": 60,
+    "telemetry_rate_hz": 20,
+    "min_distance_for_consumption_km": 0.05
+  }
+}

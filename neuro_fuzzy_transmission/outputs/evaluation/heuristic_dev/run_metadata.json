@@ -1,0 +1,52 @@
+{
+  "label": "heuristic_dev",
+  "estimator": "heuristic",
+  "development_only": true,
+  "warning": "DEVELOPMENT ONLY: produced with the placeholder heuristic demand estimator. Do not report these numbers as Neuro-Fuzzy results.",
+  "scenarios": [
+    "gentle_acceleration",
+    "aggressive_acceleration",
+    "steady_cruise",
+    "uphill_climb",
+    "downhill",
+    "deceleration_braking"
+  ],
+  "modes": [
+    "eco",
+    "normal",
+    "sport"
+  ],
+  "seeds": [
+    0
+  ],
+  "throttle_noise_pct": 1.0,
+  "eval_settings": {
+    "hunting_window_s": 5.0,
+    "rapid_shift_window_s": 2.0,
+    "near_limit_fraction": 0.95,
+    "reasonable_rpm_low": 1200.0,
+    "reasonable_rpm_high": 5000.0,
+    "heavy_uphill_gradient_deg": 3.0,
+    "heavy_load_pct": 70.0,
+    "braking_pct": 5.0,
+    "moving_speed_kmh": 5.0
+  },
+  "mode_shift_score_bias": {
+    "eco": 15.0,
+    "normal": 0.0,
+    "sport": -15.0
+  },
+  "shift_thresholds": [
+    -20.0,
+    20.0
+  ],
+  "config_hashes": {
+    "vehicle.json": "583bc91d6b2ee23c",
+    "fuzzy_controller.json": "df6ff79e348efe78",
+    "hybrid.json": "e32c3dd9d0276b27"
+  },
+  "python": "3.13.3",
+  "numpy": "2.3.5",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "telemetry_columns_note": "ignition: 0 OFF, 1 STARTING, 2 RUNNING; shift_request: -1 down, 0 maintain, +1 up"
+}

@@ -1,0 +1,27 @@
+U01a: IF demand is low AND rpm is high AND brake is low AND load is not heavy THEN upshift
+U01b: IF demand is low AND rpm is high AND brake is low AND gradient is not uphill THEN upshift
+U02a: IF demand is low AND rpm is medium AND load is light AND brake is low AND load is not heavy THEN upshift
+U02b: IF demand is low AND rpm is medium AND load is light AND brake is low AND gradient is not uphill THEN upshift
+U03a: IF demand is medium AND rpm is high AND brake is low AND load is not heavy THEN upshift
+U03b: IF demand is medium AND rpm is high AND brake is low AND gradient is not uphill THEN upshift
+U04a: IF demand is high AND rpm is high AND brake is low AND load is not heavy THEN upshift
+U04b: IF demand is high AND rpm is high AND brake is low AND gradient is not uphill THEN upshift
+U05a: IF demand is low AND rpm is medium AND gradient is downhill AND brake is low AND load is not heavy THEN upshift
+U05b: IF demand is low AND rpm is medium AND gradient is downhill AND brake is low AND gradient is not uphill THEN upshift
+M01: IF demand is medium AND rpm is medium THEN maintain
+M02: IF demand is low AND rpm is low AND brake is low THEN maintain
+M03: IF demand is medium AND rpm is low AND load is not heavy AND gradient is not uphill THEN maintain
+M04: IF demand is high AND rpm is medium AND load is heavy THEN maintain
+M05: IF demand is high AND rpm is medium AND load is not heavy THEN maintain
+M06: IF demand is low AND rpm is medium AND load is medium THEN maintain
+M07: IF demand is low AND rpm is medium AND load is heavy THEN maintain
+M08: IF brake is not low AND rpm is medium THEN maintain
+M09: IF brake is not low AND rpm is high THEN maintain
+M10: IF gradient is uphill AND load is heavy AND rpm is medium THEN maintain
+M11: IF gradient is uphill AND load is heavy AND rpm is high THEN maintain
+D01: IF demand is high AND rpm is low THEN downshift
+D02: IF demand is medium AND rpm is low AND load is heavy THEN downshift
+D03: IF demand is medium AND rpm is low AND gradient is uphill THEN downshift
+D04: IF gradient is uphill AND load is heavy AND rpm is low THEN downshift
+D05: IF brake is high AND rpm is low THEN downshift
+D06: IF brake is medium AND rpm is low THEN downshift
