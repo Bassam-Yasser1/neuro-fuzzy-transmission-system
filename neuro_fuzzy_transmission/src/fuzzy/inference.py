@@ -6,7 +6,8 @@
 * An implicit ELSE rule adds *Maintain* with strength ``1 - max(other strengths)`` so inputs
   that no rule covers resolve to Maintain.  If the aggregated area is zero the score is 0.
 * The driving-mode bias (Eco +, Normal 0, Sport -) is added to the defuzzified score and the
-  result clipped to the output range.  The same pipeline is used in every mode.
+  result clipped to the output range.  The same pipeline is used in every mode.  An optional
+  ``extra_bias`` (the hybrid layer's learned driving-style bias) is added the same way.
 """
 from __future__ import annotations
 
@@ -104,7 +105,7 @@ class FuzzyController:
 
     def evaluate_detailed(self, driver_demand: float, engine_rpm: float, engine_load: float,
                           road_gradient: float, brake_pressure: float,
-                          driving_mode: Optional[str] = None) -> FuzzyResult:
+                          driving_mode: Optional[str] = None, extra_bias: float = 0.0) -> FuzzyResult:
         mode = self.mode if driving_mode is None else driving_mode
         if mode not in DRIVING_MODES:
             raise ValueError(f"unknown driving mode {mode!r}; expected one of {DRIVING_MODES}")
@@ -134,7 +135,7 @@ class FuzzyController:
             score, zero_area = 0.0, True
         else:
             raw = float(np.sum(self._grid * aggregated) / np.sum(aggregated))
-            bias = self.config.mode_shift_bias[mode]
+            bias = self.config.mode_shift_bias[mode] + float(extra_bias)
             score = min(max(raw + bias, self._out_lo), self._out_hi) + 0.0
             raw += 0.0  # normalise -0.0
             zero_area = False
@@ -145,7 +146,7 @@ class FuzzyController:
 
     def evaluate(self, driver_demand: float, engine_rpm: float, engine_load: float,
                  road_gradient: float, brake_pressure: float,
-                 driving_mode: Optional[str] = None) -> float:
+                 driving_mode: Optional[str] = None, extra_bias: float = 0.0) -> float:
         """Shift score in -100..+100 (the interface used by the hybrid controller)."""
         return self.evaluate_detailed(driver_demand, engine_rpm, engine_load, road_gradient,
-                                      brake_pressure, driving_mode).score
+                                      brake_pressure, driving_mode, extra_bias).score

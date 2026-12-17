@@ -32,11 +32,14 @@ class DrivingScene(Scene):
                    on_click=lambda: self._finish("user")),
         ]
         self._frame_dt = 0.0
+        self._recorded = False
 
     # ------------------------------------------------------------------ lifecycle
     def enter(self, setup: Optional[SessionSetup] = None, **kwargs) -> None:
         setup = setup or self.app.last_setup
-        self.session = DrivingSession(setup, self.app.vehicle_cfg, self.app.hybrid_cfg)
+        self.session = DrivingSession(setup, self.app.vehicle_cfg, self.app.hybrid_cfg,
+                                      estimator=self.app.session_estimator(setup.mode))
+        self._recorded = False
         self.world = WorldView(WORLD_RECT, self.session.road, setup.road, seed=setup.seed)
         self.dashboard = Dashboard(DASH_RECT, self.session)
         self.app.audio.resume()
@@ -72,6 +75,9 @@ class DrivingScene(Scene):
             return
         if not self.session.ended:
             self.session.end(reason)
+        if not self._recorded:                      # credit the driver's profile exactly once
+            self._recorded = True
+            self.app.record_session(self.session)
         self.app.audio.stop_engine()
         self.app.switch("results", session=self.session)
 

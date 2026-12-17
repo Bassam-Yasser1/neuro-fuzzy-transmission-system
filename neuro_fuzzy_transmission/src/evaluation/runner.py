@@ -34,7 +34,7 @@ from src.hybrid.controller import HybridController
 from src.hybrid.estimators import DemandEstimator
 from src.simulation import ConstantGradientRoad, Vehicle
 from src.utils import paths
-from src.utils.config import (VehicleConfig, load_fuzzy_config, load_hybrid_config,
+from src.utils.config import (NUM_GEARS, VehicleConfig, load_fuzzy_config, load_hybrid_config,
                               load_vehicle_config)
 
 MODES = ("eco", "normal", "sport")
@@ -154,7 +154,7 @@ def _plot_run(result: SessionResult, meta: Dict[str, Any], path: Path, up: float
     axes[1].set_ylabel("engine RPM")
     axes[2].step(t, result.column("gear"), where="post", color="tab:green")
     axes[2].set_ylabel("gear")
-    axes[2].set_yticks([1, 2, 3, 4])
+    axes[2].set_yticks(list(range(1, NUM_GEARS + 1)))
     axes[3].plot(t, result.column("throttle_pct"), label="throttle", color="tab:orange")
     axes[3].plot(t, result.column("brake_pct"), label="brake", color="tab:gray")
     axes[3].plot(t, result.column("demand_pct"), label="demand estimate", color="tab:purple")
@@ -194,7 +194,7 @@ def _plot_modes(results: Dict[str, SessionResult], meta: Dict[str, Any], path: P
     axes[0].set_ylabel("speed (km/h)")
     axes[1].set_ylabel("engine RPM")
     axes[2].set_ylabel("gear")
-    axes[2].set_yticks([1, 2, 3, 4])
+    axes[2].set_yticks(list(range(1, NUM_GEARS + 1)))
     axes[2].set_xlabel("time (s)")
     for ax in axes:
         ax.grid(alpha=0.3)

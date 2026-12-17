@@ -14,11 +14,16 @@ Session rules (specification sections 3.3-3.5):
 * the session ends when the selected duration is reached or ``end()`` is called (red End
   button); results are computed from the *actual* elapsed time and recorded samples;
 * ``reset()`` restarts the same setup and clears all statistics.
+
+The six NN input features of every physics step are also kept (``drive_features``) so that, after
+the session, the driver profile's neural network can be fine-tuned on how this driver drove.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
+
+import numpy as np
 
 from src.app.pedals import Pedal
 from src.evaluation.metrics import EvalSettings, compute_metrics
@@ -28,17 +33,20 @@ from src.hybrid.estimators import DemandEstimator
 from src.simulation.engine import IgnitionState
 from src.simulation.road import Road
 from src.simulation.vehicle import Vehicle, VehicleState
-from src.utils.config import DRIVING_MODES, ROADS, HybridConfig, VehicleConfig, load_hybrid_config
+from src.utils.config import AUTO_MODE, ROADS, SESSION_MODES, HybridConfig, VehicleConfig, load_hybrid_config
 
 MAX_STEPS_PER_FRAME = 6     # cap so a long stall never produces a burst of catch-up physics
 
 
 @dataclass
 class SessionSetup:
-    """What the user chooses on the Pre-Drive Setup screen."""
+    """What the user chooses on the Pre-Drive Setup screen.
+
+    ``mode`` is ``"auto"`` in the game (the neural network picks Eco / Normal / Sport from the
+    driver's style); fixed modes remain available for the offline evaluation and tests."""
 
     road: str = "city"
-    mode: str = "normal"
+    mode: str = AUTO_MODE
     duration_min: int = 5
     seed: int = 0
 
@@ -46,7 +54,7 @@ class SessionSetup:
         """Return an error message, or None if the setup is valid."""
         if self.road not in ROADS:
             return f"Unknown road {self.road!r}"
-        if self.mode not in DRIVING_MODES:
+        if self.mode not in SESSION_MODES:
             return f"Unknown driving mode {self.mode!r}"
         if not isinstance(self.duration_min, int) or isinstance(self.duration_min, bool):
             return "Duration must be a whole number of minutes"
@@ -71,7 +79,10 @@ class DrivingSession:
         self.hybrid_cfg = hybrid_cfg or load_hybrid_config()
         self.road = Road(setup.road, setup.seed)
         self.vehicle = Vehicle(vehicle_cfg, self.road)
-        self.controller = HybridController(vehicle_cfg, self.hybrid_cfg, estimator=estimator, mode=setup.mode)
+        # The driving style shapes the shifts only in Adaptive; Eco / Normal / Sport are pure presets
+        # (pedals + mode).  The style is still learned from every drive afterwards.
+        self.controller = HybridController(vehicle_cfg, self.hybrid_cfg, estimator=estimator, mode=setup.mode,
+                                           use_style=setup.mode == AUTO_MODE)
         self.recorder = SessionRecorder(vehicle_cfg, near_limit_fraction=eval_settings.near_limit_fraction)
         self._eval_settings = eval_settings
         rate = vehicle_cfg.controls.pedal_return_rate_percent_per_s
@@ -96,10 +107,11 @@ class DrivingSession:
         self.metrics: Optional[Dict[str, Any]] = None
         self.last_output: Optional[HybridOutput] = None
         self._accumulator = 0.0
+        self._features: List[np.ndarray] = []
 
     def meta(self) -> Dict[str, Any]:
         return {"road": self.setup.road, "mode": self.setup.mode, "requested_duration_s": self.setup.duration_s,
-                "seed": self.setup.seed, "estimator": self.hybrid_cfg.estimator_type}
+                "seed": self.setup.seed, "estimator": type(self.controller.estimator).__name__}
 
     # ------------------------------------------------------------------ state
     @property
@@ -155,6 +167,7 @@ class DrivingSession:
         state = self.vehicle.step(throttle, brake)
         self.recorder.record(state, out)
         self.last_output = out
+        self._features.append(out.features)
         if state.time_s >= self.setup.duration_s - 1e-9:
             self.end("timer")
         return state
@@ -193,6 +206,20 @@ class DrivingSession:
         self.metrics["requested_duration_s"] = self.setup.duration_s
         self.metrics["end_reason"] = reason
         return self.metrics
+
+    def drive_features(self) -> np.ndarray:
+        """(steps, 6) NN input features of every physics step so far (for per-profile learning)."""
+        return np.asarray(self._features, dtype=float).reshape(-1, 6)
+
+    @property
+    def style(self) -> Optional[float]:
+        """Current smoothed driving style 0..1 from the NN (None with the heuristic estimator)."""
+        return self.controller.style
+
+    @property
+    def active_mode(self) -> str:
+        """Mode in effect now: Eco / Normal / Sport (in auto mode: the one the network picked)."""
+        return self.controller.active_mode
 
     # ------------------------------------------------------------------ dashboard helpers
     def instantaneous_consumption(self) -> Dict[str, Optional[float]]:

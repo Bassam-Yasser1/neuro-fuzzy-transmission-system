@@ -15,7 +15,7 @@ Design intent (the *demand* variable is the neural-network estimate):
   base never downshifts merely because the road is downhill.
 * Braking suppresses upshifts: every upshift rule requires ``brake is low`` (fully true up to
   5 % pedal, fully false from 20 %).  While braking with the engine at low RPM the rule base
-  requests a downshift (D05/D06), so the gearbox steps down 4-3-2-1 as the car slows and is in
+  requests a downshift (D05/D06), so the gearbox steps down 5-4-3-2-1 as the car slows and is in
   a suitable gear when it stops or re-accelerates.  This is NOT engine braking (the simulator
   has none).  The safety layer paces these downshifts gear by gear (``coast_downshift_max_rpm``)
   because the fuzzy controller has no gear input - see README, design decision 1.
@@ -114,7 +114,7 @@ RULE_TEXTS: List[Tuple[str, str]] = [
     ("D03", "IF demand is medium AND rpm is low AND gradient is uphill THEN downshift"),
     ("D04", "IF gradient is uphill AND load is heavy AND rpm is low THEN downshift"),
     # Braking with the engine at low revs: step down so the car is in a suitable gear as it
-    # slows (gradual 4-3-2-1 while braking).  This is NOT engine braking - the simulator has
+    # slows (gradual 5-4-3-2-1 while braking).  This is NOT engine braking - the simulator has
     # none; the safety layer paces the shifts so the lower gear is never over-revved.
     ("D05", "IF brake is high AND rpm is low THEN downshift"),
     ("D06", "IF brake is medium AND rpm is low THEN downshift"),

@@ -155,7 +155,7 @@ class ResistanceTests(unittest.TestCase):
 
     def test_aero_drag_grows_with_speed_squared(self):
         s1 = make(running=True, speed_kmh=50, gear=4).step(0, 0)
-        s2 = make(running=True, speed_kmh=100, gear=4).step(0, 0)
+        s2 = make(running=True, speed_kmh=100, gear=5).step(0, 0)
         self.assertAlmostEqual(s2.f_aero_n / s1.f_aero_n, 4.0, places=6)
 
     def test_rolling_resistance_follows_cos_of_grade(self):
@@ -207,8 +207,8 @@ class GradientTests(unittest.TestCase):
 
 class RpmTests(unittest.TestCase):
     def test_rpm_is_wheel_coupled_when_above_lockup_speed(self):
-        # 100 km/h in 4th: ~914.7 wheel RPM * 0.7 * 4.0 = ~2561 RPM
-        s = make(running=True, speed_kmh=100, gear=4).step(0, 0)
+        # 100 km/h in 5th: ~914.7 wheel RPM * 0.7 * 4.0 = ~2561 RPM
+        s = make(running=True, speed_kmh=100, gear=5).step(0, 0)
         self.assertAlmostEqual(s.engine_rpm, 2561, delta=3)
 
     def test_rpm_never_below_idle_while_running(self):
@@ -239,11 +239,11 @@ class RpmTests(unittest.TestCase):
 
     def test_projected_rpm_for_each_gear(self):
         v = make(running=True, speed_kmh=100, gear=3)
-        self.assertAlmostEqual(v.projected_engine_rpm(3), 3659, delta=4)
-        self.assertAlmostEqual(v.projected_engine_rpm(4), 2561, delta=3)
+        self.assertAlmostEqual(v.projected_engine_rpm(4), 3476, delta=4)
+        self.assertAlmostEqual(v.projected_engine_rpm(5), 2561, delta=3)
         self.assertGreater(v.projected_engine_rpm(2), v.projected_engine_rpm(3))
         with self.assertRaises(ValueError):
-            v.projected_engine_rpm(5)
+            v.projected_engine_rpm(6)
 
     def test_projected_rpm_at_standstill_is_zero(self):
         self.assertEqual(make(running=True).projected_engine_rpm(1), 0.0)
@@ -269,7 +269,7 @@ class ShiftIntegrationTests(unittest.TestCase):
         t = None
         for _ in range(60 * 40):
             s = v.step(100, 0)
-            if s.engine_rpm > 5500 and s.gear < 4 and not s.shifting:
+            if s.engine_rpm > 5500 and s.gear < 5 and not s.shifting:
                 v.request_shift(s.gear + 1)
             if s.speed_kmh >= 100:
                 t = s.time_s
@@ -291,7 +291,7 @@ class FuelAndDistanceTests(unittest.TestCase):
             throttle = 80 if (i // 300) % 2 == 0 else 0
             brake = 40 if (i // 300) % 4 == 3 else 0
             s = v.step(throttle, brake)
-            if s.engine_rpm > 5200 and s.gear < 4 and not s.shifting:
+            if s.engine_rpm > 5200 and s.gear < 5 and not s.shifting:
                 v.request_shift(s.gear + 1)
             self.assertGreaterEqual(s.fuel_used_l, prev_fuel)
             self.assertGreaterEqual(s.distance_m, prev_dist)
@@ -357,7 +357,7 @@ class GeneralTests(unittest.TestCase):
         v = make(running=True, road=Road("mountain", 1))
         for i in range(60 * 120):
             s = v.step((i * 7) % 101, (i * 3) % 11 * 9 if i % 400 > 300 else 0)
-            if s.engine_rpm > 5400 and s.gear < 4 and not s.shifting:
+            if s.engine_rpm > 5400 and s.gear < 5 and not s.shifting:
                 v.request_shift(s.gear + 1)
             if s.engine_rpm < 1300 and s.gear > 1 and not s.shifting and s.speed_kmh > 5:
                 v.request_shift(s.gear - 1)

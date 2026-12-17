@@ -14,10 +14,12 @@ import pygame
 from src.app.pedals import Pedal
 from src.app.session import DrivingSession
 from src.fuzzy.inference import ShiftRequest
+from src.hybrid.controller import style_score
 from src.simulation.engine import IgnitionState
 from src.ui import theme as T
 from src.ui.units import kmh_to_unit, unit_label, format_duration
 from src.ui.widgets import Button
+from src.utils.config import NUM_GEARS
 
 GAUGE_START_DEG = 225.0      # math convention (counter-clockwise from +x), sweep clockwise
 GAUGE_SWEEP_DEG = 270.0
@@ -197,10 +199,16 @@ class Dashboard:
         y = r.y + 24
         road = T.ROAD_LABELS[s.setup.road]
         T.draw_text(surface, road.upper(), (r.x + 16, y), 17, T.TEXT, anchor="midleft", bold=True)
-        mode = s.setup.mode
-        badge = pygame.Rect(r.x + 120, y - 13, 92, 26)
+        mode = s.active_mode                    # auto mode: the mode the neural network picked
+        score = style_score(s.style) if s.controller.auto else None
+        badge = pygame.Rect(r.x + 116, y - 13, 124, 26)
+        if s.controller.auto:                   # Adaptive: purple ring around the picked mode
+            pygame.draw.rect(surface, T.MODE_COLORS["auto"], badge.inflate(6, 6), border_radius=16)
         pygame.draw.rect(surface, T.MODE_COLORS[mode], badge, border_radius=13)
-        T.draw_text(surface, T.MODE_LABELS[mode].upper(), badge.center, 15, T.BLACK, anchor="center", bold=True)
+        T.draw_text(surface, T.mode_tag(mode, score).upper(), badge.center, 15, T.BLACK, anchor="center", bold=True)
+        if s.controller.auto:
+            T.draw_text(surface, "ADAPTIVE", (badge.centerx, badge.bottom + 5), 11, T.MODE_COLORS["auto"],
+                        anchor="midtop", bold=True)
         # timer
         T.draw_text(surface, "REMAINING", (r.x + 250, y - 1), 13, T.MUTED, anchor="midleft")
         T.draw_text(surface, format_duration(s.remaining_s), (r.x + 335, y), 22, T.TEXT, anchor="midleft", bold=True, mono=True)
@@ -231,8 +239,8 @@ class Dashboard:
         if st.shifting and st.pending_gear is not None:
             arrow = "^" if st.pending_gear > st.gear else "v"
             T.draw_text(surface, f"{arrow} {st.pending_gear}", (gx + 46, gy + 2), 22, T.AMBER, anchor="center", bold=True)
-        for i, g in enumerate((1, 2, 3, 4)):
-            cell = pygame.Rect(gx - 58 + i * 30, panel.y + 94, 26, 22)
+        for i, g in enumerate(range(1, NUM_GEARS + 1)):
+            cell = pygame.Rect(gx - 73 + i * 30, panel.y + 94, 26, 22)
             active = g == st.gear
             pygame.draw.rect(surface, T.ACCENT if active else T.PANEL_LIGHT, cell, border_radius=5)
             T.draw_text(surface, str(g), cell.center, 15, T.BLACK if active else T.MUTED, anchor="center", bold=True)
@@ -269,7 +277,8 @@ class Dashboard:
                     (rx + rw, y + 18), 14, T.TEXT, anchor="topright", mono=True)
         y = panel.y + 108
         demand = out.demand if out else 0.0
-        T.draw_text(surface, "DRIVER DEMAND (NN est.)", (rx, y), 13, T.MUTED)
+        nn = getattr(self.session.controller.estimator, "model", None) is not None
+        T.draw_text(surface, "DRIVER DEMAND (NN est.)" if nn else "DRIVER DEMAND (pedals)", (rx, y), 13, T.MUTED)
         T.draw_text(surface, f"{demand:3.0f} %", (rx + rw, y), 14, T.TEXT, anchor="topright", mono=True)
         T.draw_bar(surface, pygame.Rect(rx, y + 18, rw, 10), demand / 100.0, T.PURPLE)
         # fuzzy shift score (-100..100) under the gear block

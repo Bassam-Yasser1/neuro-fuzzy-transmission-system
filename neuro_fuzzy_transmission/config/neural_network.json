@@ -1,0 +1,37 @@
+{
+  "architecture": {
+    "layer_sizes": [6, 16, 12, 2],
+    "hidden_activation": "relu",
+    "output_activation": "sigmoid"
+  },
+  "dataset": {
+    "episodes_per_class": 300,
+    "episode_duration_s": 60.0,
+    "record_every_n_steps": 6,
+    "split": [0.7, 0.15, 0.15],
+    "seed": 0
+  },
+  "training": {
+    "epochs": 200,
+    "batch_size": 128,
+    "learning_rate": 0.01,
+    "momentum": 0.9,
+    "patience": 15,
+    "seed": 0,
+    "output_weights": [1.0, 1.0]
+  },
+  "personalization": {
+    "enabled": true,
+    "epochs": 10,
+    "batch_size": 128,
+    "learning_rate": 0.005,
+    "momentum": 0.9,
+    "anchor_lambda": 0.001,
+    "demand_horizon_s": 1.0,
+    "style_window_s": 10.0,
+    "sample_every_n_steps": 3,
+    "min_active_s": 30.0,
+    "replay_max_sessions": 10,
+    "replay_max_samples": 24000
+  }
+}

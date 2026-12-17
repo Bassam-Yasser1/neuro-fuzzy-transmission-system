@@ -13,6 +13,6 @@
     "session_min_minutes": 1,
     "session_max_minutes": 30,
     "default_road": "city",
-    "default_mode": "normal"
+    "default_mode": "auto"
   }
 }

@@ -1,17 +1,28 @@
 """Driver-acceleration-demand estimators (output 0..100 %).
 
 Interface: ``predict(features) -> float`` with the six ordered features from
-:class:`FeatureExtractor`.  The trained neural network (Track B) will implement the same
-interface; until then a transparent heuristic stands in.  Results produced with the heuristic
-are development-only and must not be reported as Neuro-Fuzzy results.
+:class:`FeatureExtractor`.  Estimators that also estimate the driving style implement
+``predict_full(features) -> (demand 0..100, style 0..1)``; the hybrid controller then uses the
+style to bias the shift score.
+
+* :class:`NeuralDemandEstimator` - the trained custom NumPy network (shared base model or a
+  driver profile's personalised copy).
+* :class:`HeuristicDemandEstimator` - transparent fallback used when no trained model exists.
+  Results produced with it are development-only and must not be reported as Neuro-Fuzzy results.
 """
 from __future__ import annotations
 
-from typing import Optional, Protocol
+from pathlib import Path
+from typing import Optional, Protocol, Tuple
 
 import numpy as np
 
+from src.neural_network.model import NeuralNetwork
+from src.utils import paths
 from src.utils.config import HybridConfig, load_hybrid_config
+from src.utils.log import get_logger
+
+log = get_logger(__name__)
 
 
 class DemandEstimator(Protocol):
@@ -37,10 +48,47 @@ class HeuristicDemandEstimator:
         return float(min(max(demand, 0.0), 100.0))
 
 
-def create_estimator(config: Optional[HybridConfig] = None) -> DemandEstimator:
+class NeuralDemandEstimator:
+    """Wraps a trained :class:`NeuralNetwork` (outputs: demand 0..100, style 0..1)."""
+
+    def __init__(self, model: NeuralNetwork) -> None:
+        self.model = model
+        md = model.metadata or {}
+        self.learned_style = md.get("learned_style")         # profile models only
+        self.profile_id = md.get("profile_id")
+
+    def predict_full(self, features: np.ndarray) -> Tuple[float, float]:
+        f = np.asarray(features, dtype=float)
+        if f.shape != (6,):
+            raise ValueError(f"expected 6 features, got shape {f.shape}")
+        demand, style = self.model.predict(f)
+        return float(min(max(demand, 0.0), 100.0)), float(min(max(style, 0.0), 1.0))
+
+    def predict(self, features: np.ndarray) -> float:
+        return self.predict_full(features)[0]
+
+
+def resolve_model_path(config: HybridConfig) -> Path:
+    p = Path(config.model_path)
+    return p if p.is_absolute() else paths.PROJECT_ROOT / p
+
+
+def create_estimator(config: Optional[HybridConfig] = None, allow_fallback: bool = False) -> DemandEstimator:
+    """Estimator selected by ``estimator.type``.
+
+    With ``neural_network`` the base model is loaded from ``estimator.model_path``; if it does not
+    exist yet (``scripts/train_nn.py`` not run) this raises, unless ``allow_fallback`` is set, in
+    which case the heuristic is returned with a warning (the game stays playable).
+    """
     cfg = config or load_hybrid_config()
     if cfg.estimator_type == "heuristic":
         return HeuristicDemandEstimator(cfg.heuristic_rate_gain)
-    raise NotImplementedError(
-        "estimator.type = 'neural_network' needs the trained model from Track B "
-        "(steps 7-9); use 'heuristic' until then")
+    path = resolve_model_path(cfg)
+    try:
+        return NeuralDemandEstimator(NeuralNetwork.load(path))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        if not allow_fallback:
+            raise FileNotFoundError(f"cannot load the trained model {path} ({exc}); "
+                                    "run scripts/generate_dataset.py and scripts/train_nn.py") from exc
+        log.warning("No usable trained model at %s (%s); using the heuristic estimator.", path, exc)
+        return HeuristicDemandEstimator(cfg.heuristic_rate_gain)

@@ -1,4 +1,4 @@
-"""Four-speed automatic transmission model.
+"""Five-speed automatic transmission model.
 
 This class models the *mechanics* of changing gear: ratios, the shift in progress, the
 minimum time between shifts and the torque interruption while shifting. Deciding WHEN to
@@ -11,7 +11,7 @@ Conventions
 * The minimum time between shifts is measured from the START of the previous shift.
 * During a shift the overall ratio blends linearly from the old to the new gear, and the
   engine torque reaching the wheels is scaled by ``shift_torque_factor`` (0 = full cut).
-* ``request_shift`` accepts any gear 1..4 (so the safety layer can implement a direct
+* ``request_shift`` accepts any gear 1..NUM_GEARS (5) (so the safety layer can implement a direct
   standstill reset to 1st). Normal shifts are limited to +/-1 gear by the safety layer.
 """
 from __future__ import annotations

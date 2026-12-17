@@ -1,4 +1,4 @@
-"""Mouse-driven widgets: buttons, toggles, sliders, segmented selectors and steppers.
+"""Mouse-driven widgets: buttons, toggles, sliders, segmented selectors, steppers and a text field.
 
 Widgets are plain objects with ``handle_event(event) -> bool`` (True when the widget consumed
 the event / changed) and ``draw(surface)``.  They never touch the simulation.
@@ -176,6 +176,62 @@ class Segmented:
             else:
                 T.draw_text(surface, label, cell.center, 19, T.TEXT, anchor="center")
         pygame.draw.rect(surface, T.BORDER, self.rect, width=1, border_radius=8)
+
+
+class TextInput:
+    """Single-line text field: click to focus, type (TEXTINPUT events), Backspace, Enter submits."""
+
+    def __init__(self, rect: pygame.Rect, value: str = "", max_length: int = 20, placeholder: str = "",
+                 on_submit: Optional[Callable[[str], None]] = None) -> None:
+        self.rect = pygame.Rect(rect)
+        self.value = value
+        self.max_length = max_length
+        self.placeholder = placeholder
+        self.on_submit = on_submit
+        self.focused = False
+        self._blink = 0.0
+
+    def handle_event(self, event: pygame.event.Event) -> bool:
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self.focused = self.rect.collidepoint(event.pos)
+            return self.focused
+        if not self.focused:
+            return False
+        if event.type == pygame.TEXTINPUT:
+            text = "".join(ch for ch in event.text if ch.isprintable())
+            self.value = (self.value + text)[: self.max_length]
+            return True
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_BACKSPACE:
+                self.value = "" if event.mod & pygame.KMOD_CTRL else self.value[:-1]
+                return True
+            if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                if self.on_submit:
+                    self.on_submit(self.value)
+                return True
+            if event.key == pygame.K_ESCAPE:
+                self.focused = False
+                return True
+            return event.key not in (pygame.K_F11,)      # swallow typing keys while focused
+        return False
+
+    def update(self, dt: float) -> None:
+        self._blink = (self._blink + dt) % 1.0
+
+    def draw(self, surface: pygame.Surface) -> None:
+        pygame.draw.rect(surface, T.PANEL_LIGHT, self.rect, border_radius=8)
+        pygame.draw.rect(surface, T.ACCENT if self.focused else T.BORDER, self.rect, width=2 if self.focused else 1,
+                         border_radius=8)
+        pos = (self.rect.x + 14, self.rect.centery)
+        if self.value:
+            end_x = T.draw_text(surface, self.value, pos, 22, T.TEXT, anchor="midleft").right
+        else:
+            T.draw_text(surface, self.placeholder, pos, 20, T.MUTED, anchor="midleft")
+            end_x = pos[0]
+        if self.focused and self._blink < 0.55:
+            pygame.draw.line(surface, T.TEXT, (end_x + 2, self.rect.y + 10), (end_x + 2, self.rect.bottom - 10), 2)
+        T.draw_text(surface, f"{len(self.value)}/{self.max_length}", (self.rect.right - 12, self.rect.centery), 14,
+                    T.MUTED, anchor="midright")
 
 
 class Stepper:

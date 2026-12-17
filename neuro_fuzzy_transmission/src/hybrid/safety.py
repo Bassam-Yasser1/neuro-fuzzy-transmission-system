@@ -7,14 +7,14 @@
  2. Standstill rule               -> below the standstill speed select 1st gear directly
                                      (safety rule, not a fuzzy decision; bypasses cooldown)
  3. Shift already in progress     -> repeated commands are ignored             [ignored]
- 4. Gear bounds (1..4)            -> request at the first/last gear is ignored  [ignored]
+ 4. Gear bounds (1..5)            -> request at the first/last gear is ignored  [ignored]
  5. Projected RPM in target gear  -> downshift above max safe RPM rejected ("over_rev");
                                      upshift below the minimum post-shift RPM rejected
                                      ("low_post_shift_rpm")
  6. Throttle-off downshift pacing  -> a downshift requested with the throttle released (braking
                                      or coasting) is deferred while the projected RPM is above
                                      ``coast_downshift_max_rpm`` ("downshift_deferred", ignored,
-                                     not rejected).  This paces the gradual 4-3-2-1 downshift
+                                     not rejected).  This paces the gradual 5-4-3-2-1 downshift
                                      while braking; kick-downs under throttle are not affected.
  7. Minimum time between shifts   -> reject ("cooldown")
  8. Reversal lockout (anti-hunting) -> an opposite-direction shift shortly after the last

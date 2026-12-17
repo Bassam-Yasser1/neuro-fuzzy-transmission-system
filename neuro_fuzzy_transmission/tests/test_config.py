@@ -30,7 +30,7 @@ class VehicleConfigTests(unittest.TestCase):
         self.assertEqual(c.vehicle.wheel_radius_m, 0.29)
         self.assertEqual(c.vehicle.drivetrain_efficiency, 0.85)
         self.assertEqual(c.transmission.final_drive_ratio, 4.0)
-        self.assertEqual(c.transmission.gear_ratios, (2.8, 1.55, 1.0, 0.7))
+        self.assertEqual(c.transmission.gear_ratios, (2.8, 1.8, 1.3, 0.95, 0.7))
         self.assertEqual(c.engine.idle_rpm, 800.0)
         self.assertEqual(c.engine.max_safe_rpm, 6000.0)
         self.assertEqual(c.simulation.physics_hz, 60)
@@ -59,7 +59,8 @@ class VehicleConfigTests(unittest.TestCase):
 
         cases = {
             "three gears only": lambda r: r["transmission"].update(gear_ratios=[2.8, 1.5, 1.0]),
-            "five gears": lambda r: r["transmission"].update(gear_ratios=[3, 2, 1.5, 1.0, 0.7]),
+            "four gears": lambda r: r["transmission"].update(gear_ratios=[2.8, 1.55, 1.0, 0.7]),
+            "six gears": lambda r: r["transmission"].update(gear_ratios=[3, 2, 1.5, 1.2, 1.0, 0.7]),
             "ratios not decreasing": lambda r: r["transmission"].update(gear_ratios=[2.8, 1.0, 1.55, 0.7]),
             "coast downshift rpm below idle": lambda r: r["transmission"].update(coast_downshift_max_rpm=500),
             "coast downshift rpm above max": lambda r: r["transmission"].update(coast_downshift_max_rpm=7000),
@@ -165,8 +166,24 @@ class HybridConfigTests(unittest.TestCase):
         self.cfg = load_hybrid_config()
         self.raw = _raw(paths.HYBRID_CONFIG_PATH)
 
-    def test_placeholder_estimator_is_default_until_nn_is_trained(self):
-        self.assertEqual(self.cfg.estimator_type, "heuristic")
+    def test_trained_neural_network_is_the_default_estimator(self):
+        self.assertEqual(self.cfg.estimator_type, "neural_network")
+
+    def test_style_section(self):
+        self.assertGreater(self.cfg.style.score_bias_gain, 0)
+        self.assertGreater(self.cfg.style.ema_time_constant_s, 0)
+        for mutate in (lambda r: r["style"].update(score_bias_gain=-1),
+                       lambda r: r["style"].update(ema_time_constant_s=0),
+                       lambda r: r["style"].update(extra=1),
+                       lambda r: r["style"].update(auto_mode_thresholds=[0.6, 0.4]),
+                       lambda r: r["style"].update(auto_mode_thresholds=[0.4]),
+                       lambda r: r["style"].update(auto_mode_hysteresis=0.5),
+                       lambda r: r.pop("style")):
+            bad = copy.deepcopy(self.raw)
+            mutate(bad)
+            with self.subTest(bad=bad.get("style")):
+                with self.assertRaises(ConfigError):
+                    parse_hybrid_config(bad)
 
     def test_feature_order_matches_spec(self):
         self.assertEqual(self.cfg.feature_names, FEATURE_NAMES)

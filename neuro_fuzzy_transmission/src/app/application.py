@@ -8,17 +8,25 @@ never has to care about the window size.
 from __future__ import annotations
 
 import os
-from typing import Iterable, Optional, Tuple
+from pathlib import Path
+from typing import Dict, Iterable, Optional, Tuple
 
 import pygame
 
 from src.app.driving_scene import DrivingScene
-from src.app.scenes import MainMenuScene, ResultsScene, SettingsScene, SetupScene
-from src.app.session import SessionSetup
+from src.app.profiles import Profile, ProfileStore
+from src.app.scenes import MainMenuScene, ProfilesScene, ResultsScene, SettingsScene, SetupScene
+from src.app.session import DrivingSession, SessionSetup
 from src.audio.engine_audio import AudioManager
+from src.hybrid.controller import mode_for_style
+from src.hybrid.estimators import (DemandEstimator, HeuristicDemandEstimator, NeuralDemandEstimator, create_estimator,
+                                   resolve_model_path)
+from src.neural_network.model import NeuralNetwork, try_load
+from src.neural_network.personalization import LearningWorker, delete_profile_data, load_profile_model
 from src.ui import theme as T
-from src.utils.config import (AppConfig, load_app_config, load_hybrid_config, load_vehicle_config,
-                              save_app_config)
+from src.utils import paths
+from src.utils.config import (AUTO_MODE, AppConfig, load_app_config, load_hybrid_config, load_nn_config,
+                              load_vehicle_config, save_app_config)
 from src.utils.log import get_logger
 
 log = get_logger(__name__)
@@ -26,13 +34,25 @@ TITLE = "Neuro-Fuzzy Automatic Transmission Simulator"
 
 
 class App:
-    def __init__(self, config: Optional[AppConfig] = None, headless: bool = False, audio: bool = True) -> None:
+    def __init__(self, config: Optional[AppConfig] = None, headless: bool = False, audio: bool = True,
+                 profiles: Optional[ProfileStore] = None, profile_models_dir: Optional[Path] = None) -> None:
         if headless:
             os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
             os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
         self.config = config or load_app_config()
         self.vehicle_cfg = load_vehicle_config()
         self.hybrid_cfg = load_hybrid_config()
+        self.nn_cfg = load_nn_config()
+        self.base_model: Optional[NeuralNetwork] = None
+        if self.hybrid_cfg.estimator_type == "neural_network":
+            self.base_model = try_load(resolve_model_path(self.hybrid_cfg))
+            if self.base_model is None:
+                log.warning("No trained base model at %s; driving with the heuristic estimator. "
+                            "Run scripts/generate_dataset.py and scripts/train_nn.py.", self.hybrid_cfg.model_path)
+        self.profile_models_dir = Path(profile_models_dir) if profile_models_dir else paths.PROFILE_MODELS_DIR
+        self.learning = LearningWorker(self.base_model, self.nn_cfg.personalization, self.profile_models_dir)
+        self.learning_status: Dict[str, str] = {}      # profile id -> "learning" | "updated" | "skipped: ..."
+        self.style_before: Dict[str, Optional[float]] = {}   # profile id -> learned style before the last drive
         pygame.mixer.pre_init(44100, -16, 2, 512)
         pygame.init()
         self.canvas = pygame.Surface((T.CANVAS_W, T.CANVAS_H))
@@ -40,14 +60,19 @@ class App:
         self.apply_display_settings()
         pygame.display.set_caption(TITLE)
         self.clock = pygame.time.Clock()
-        self.audio = AudioManager(self.config.user, enabled=audio)
+        eng = self.vehicle_cfg.engine
+        self.audio = AudioManager(self.config.user, enabled=audio, idle_rpm=eng.idle_rpm, max_rpm=eng.max_safe_rpm)
         a = self.config.app
-        self.last_setup = SessionSetup(a.default_road, a.default_mode, a.session_default_minutes, seed=0)
+        self.default_setup = SessionSetup(a.default_road, a.default_mode, a.session_default_minutes, seed=0)
+        self.last_setup = self.default_setup
+        self.profiles = profiles if profiles is not None else ProfileStore.load()
+        self._load_profile_setup()
         self._seed = 0
         self.running = True
         self.frames = 0
         self.scenes = {
-            "menu": MainMenuScene(self), "setup": SetupScene(self), "driving": DrivingScene(self),
+            "menu": MainMenuScene(self), "profiles": ProfilesScene(self), "setup": SetupScene(self),
+            "driving": DrivingScene(self),
             "results": ResultsScene(self), "settings": SettingsScene(self),
         }
         self.scene = None
@@ -66,6 +91,102 @@ class App:
         """Road-profile seed for the next session (deterministic sequence per app run)."""
         self._seed += 1
         return self._seed
+
+    # ------------------------------------------------------------------ driver profiles
+    def _load_profile_setup(self) -> None:
+        """Pre-fill the setup screen from the active profile's last choices (clamped to current limits)."""
+        p = self.profiles.active
+        if p is None:
+            self.last_setup = self.default_setup
+            return
+        a = self.config.app
+        minutes = min(a.session_max_minutes, max(a.session_min_minutes, p.duration_min))
+        self.last_setup = SessionSetup(p.road, p.mode, minutes, seed=self.last_setup.seed)
+
+    def create_profile(self, name: str) -> Profile:
+        p = self.profiles.create(name, defaults=self.default_setup)
+        self._load_profile_setup()
+        return p
+
+    def select_profile(self, profile_id: str) -> Profile:
+        p = self.profiles.select(profile_id)
+        self._load_profile_setup()
+        return p
+
+    def delete_profile(self, profile_id: str) -> None:
+        self.profiles.delete(profile_id)
+        delete_profile_data(profile_id, self.profile_models_dir)   # the profile's personal network + replay buffer
+        self.learning_status.pop(profile_id, None)
+        self._load_profile_setup()
+
+    # ------------------------------------------------------------------ neural network per profile
+    @property
+    def uses_neural_network(self) -> bool:
+        return self.base_model is not None
+
+    def mode_for_style(self, style: Optional[float]) -> str:
+        """Eco / Normal / Sport for a learned style (Normal until the profile has been trained)."""
+        if style is None:
+            return "normal"
+        return mode_for_style(style, self.hybrid_cfg.style.auto_mode_thresholds)
+
+    def session_estimator(self, mode: str = AUTO_MODE) -> DemandEstimator:
+        """Estimator for the next drive.
+
+        * Adaptive (``"auto"``): the active profile's personal network (a copy of the base model until
+          the profile has been trained) - the car follows this driver.
+        * Eco / Normal / Sport: no neural network at all - the demand comes straight from the pedals
+          (throttle position, how fast it is pressed, brake), so the selected mode and the current
+          conditions alone drive the fuzzy controller.
+        * The pedal estimator as well when no trained model exists.
+        """
+        if mode != AUTO_MODE:
+            return HeuristicDemandEstimator(self.hybrid_cfg.heuristic_rate_gain)
+        if self.base_model is None:
+            return create_estimator(self.hybrid_cfg, allow_fallback=True)
+        p = self.profiles.active
+        model = load_profile_model(p.id, self.base_model, self.profile_models_dir) if p is not None else None
+        return NeuralDemandEstimator(model if model is not None else self.base_model)
+
+    def learn_from_session(self, session: DrivingSession) -> None:
+        """Queue background fine-tuning of the active profile's network on this session."""
+        p = self.profiles.active
+        if p is None or not self.learning.available:
+            return
+        self.style_before[p.id] = p.learning.style
+        fallback = p.learning.style if p.learning.style is not None else 0.5
+        if self.learning.submit(p.id, session.drive_features(), session.dt, fallback) is not None:
+            self.learning_status[p.id] = "learning"
+
+    def poll_learning(self) -> None:
+        """Apply finished fine-tuning jobs to the profile store (main thread only)."""
+        for r in self.learning.poll():
+            if not r.trained:
+                self.learning_status[r.profile_id] = "skipped: " + r.message
+                continue
+            try:
+                exists = self.profiles.record_learning(r.profile_id, r.learned_style, r.trained_sessions,
+                                                       r.replay_samples, r.finished)
+            except OSError as exc:
+                log.warning("Could not save profile learning: %s", exc)
+                exists = True
+            if not exists:                            # profile deleted while it was training
+                delete_profile_data(r.profile_id, self.profile_models_dir)
+                continue
+            self.learning_status[r.profile_id] = "updated"
+
+    def remember_setup(self, setup: SessionSetup) -> None:
+        try:
+            self.profiles.remember_setup(setup)
+        except OSError as exc:  # never block driving because the profile file is unwritable
+            log.warning("Could not save profile setup: %s", exc)
+
+    def record_session(self, session: DrivingSession) -> None:
+        try:
+            self.profiles.record_session(session.metrics)
+        except OSError as exc:
+            log.warning("Could not save profile statistics: %s", exc)
+        self.learn_from_session(session)
 
     # ------------------------------------------------------------------ window
     def apply_display_settings(self) -> None:
@@ -119,6 +240,7 @@ class App:
         self.process_events(pygame.event.get() if events is None else events)
         if not self.running:
             return
+        self.poll_learning()
         self.scene.update(dt)
         self.scene.draw(self.canvas)
         self.present()
@@ -147,6 +269,8 @@ class App:
 
     def shutdown(self) -> None:
         try:
+            self.learning.shutdown(wait=True)          # finish saving a profile's model before exit
+            self.poll_learning()
             self.audio.shutdown()
         finally:
             pygame.quit()

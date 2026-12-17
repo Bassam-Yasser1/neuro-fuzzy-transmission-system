@@ -27,9 +27,11 @@ log = get_logger(__name__)
 # --------------------------------------------------------------------------- #
 # Fixed project constants (FIXED by the specification, not tunable)
 # --------------------------------------------------------------------------- #
-NUM_GEARS = 4
+NUM_GEARS = 5
 ROADS = ("city", "highway", "mountain")
 DRIVING_MODES = ("eco", "normal", "sport")
+AUTO_MODE = "auto"                        # the app: the neural network picks Eco / Normal / Sport itself
+SESSION_MODES = DRIVING_MODES + (AUTO_MODE,)
 SPEED_UNITS = ("kmh", "mph")
 FEATURE_NAMES = (
     "throttle_percent",
@@ -448,6 +450,26 @@ class FeatureSpec:
 
 
 @dataclass(frozen=True)
+class StyleParams:
+    """How the NN's driving-style output (0 calm .. 1 aggressive) shapes the shift score."""
+
+    score_bias_gain: float        # style 0 -> +gain (upshift earlier), style 1 -> -gain (hold gears)
+    ema_time_constant_s: float    # smoothing of the per-step style output
+    auto_mode_thresholds: tuple = (0.35, 0.65)   # auto mode: style < lo -> Eco, < hi -> Normal, else Sport
+    auto_mode_hysteresis: float = 0.03           # style must cross a threshold by this much to switch
+
+    def __post_init__(self) -> None:
+        _check(_is_number(self.score_bias_gain) and 0 <= self.score_bias_gain <= 50,
+               "style.score_bias_gain must be within 0..50")
+        _positive(self.ema_time_constant_s, "style.ema_time_constant_s")
+        th = self.auto_mode_thresholds
+        _check(isinstance(th, tuple) and len(th) == 2 and all(_is_number(t) for t in th)
+               and 0 < th[0] < 0.5 < th[1] < 1, "style.auto_mode_thresholds must be [lo, hi] with 0 < lo < 0.5 < hi < 1")
+        _check(_is_number(self.auto_mode_hysteresis) and 0 <= self.auto_mode_hysteresis < 0.1,
+               "style.auto_mode_hysteresis must be within 0..0.1")
+
+
+@dataclass(frozen=True)
 class HybridConfig:
     estimator_type: str
     model_path: str
@@ -455,6 +477,7 @@ class HybridConfig:
     heuristic_rate_gain: float
     reversal_lockout_s: float
     history_size: int
+    style: StyleParams = StyleParams(12.0, 8.0)
 
     def __post_init__(self) -> None:
         _check(_is_number(self.heuristic_rate_gain) and 0 <= self.heuristic_rate_gain <= 1,
@@ -480,8 +503,8 @@ class HybridConfig:
 
 
 def parse_hybrid_config(raw: Mapping[str, Any]) -> HybridConfig:
-    _check(set(raw) == {"estimator", "features", "safety"},
-           "hybrid config needs exactly 'estimator', 'features' and 'safety'")
+    _check(set(raw) == {"estimator", "features", "safety", "style"},
+           "hybrid config needs exactly 'estimator', 'features', 'safety' and 'style'")
     est = raw["estimator"]
     _check(isinstance(est, Mapping) and set(est) == {"type", "model_path", "heuristic_rate_gain"},
            "[estimator] must have exactly 'type', 'model_path' and 'heuristic_rate_gain'")
@@ -496,12 +519,124 @@ def parse_hybrid_config(raw: Mapping[str, Any]) -> HybridConfig:
         clip = item["clip"]
         _check(isinstance(clip, (list, tuple)) and len(clip) == 2, f"{item['name']}: clip must be [lower, upper]")
         features.append(FeatureSpec(item["name"], item["unit"], clip[0], clip[1]))
+    style = _build(StyleParams, raw["style"], "style", tuple_fields=("auto_mode_thresholds",))
     return HybridConfig(est["type"], est["model_path"], tuple(features), est["heuristic_rate_gain"],
-                        safety["reversal_lockout_s"], safety["history_size"])
+                        safety["reversal_lockout_s"], safety["history_size"], style)
 
 
 def load_hybrid_config(path: Optional[os.PathLike] = None) -> HybridConfig:
     return parse_hybrid_config(_read_json(Path(path) if path else paths.HYBRID_CONFIG_PATH))
+
+
+# --------------------------------------------------------------------------- #
+# Neural network configuration (architecture, dataset, training, per-profile learning)
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class NNArchitecture:
+    layer_sizes: tuple
+    hidden_activation: str
+    output_activation: str
+
+    def __post_init__(self) -> None:
+        s = self.layer_sizes
+        _check(len(s) >= 2 and all(isinstance(x, int) and not isinstance(x, bool) and x >= 1 for x in s),
+               "architecture.layer_sizes must be a list of positive integers")
+        _check(s[0] == len(FEATURE_NAMES), f"architecture.layer_sizes must start with {len(FEATURE_NAMES)} inputs")
+        _check(s[-1] == 2, "architecture.layer_sizes must end with 2 outputs (demand, style)")
+        _check(self.hidden_activation in ("relu", "sigmoid"), "architecture.hidden_activation must be relu|sigmoid")
+        _check(self.output_activation == "sigmoid", "architecture.output_activation must be sigmoid")
+
+
+@dataclass(frozen=True)
+class NNDataset:
+    episodes_per_class: int
+    episode_duration_s: float
+    record_every_n_steps: int
+    split: tuple
+    seed: int
+
+    def __post_init__(self) -> None:
+        _check(isinstance(self.episodes_per_class, int) and self.episodes_per_class >= 3,
+               "dataset.episodes_per_class must be an integer >= 3")
+        _positive(self.episode_duration_s, "dataset.episode_duration_s")
+        _check(isinstance(self.record_every_n_steps, int) and self.record_every_n_steps >= 1,
+               "dataset.record_every_n_steps must be an integer >= 1")
+        _check(len(self.split) == 3 and all(_is_number(x) and x > 0 for x in self.split)
+               and abs(sum(self.split) - 1.0) < 1e-6, "dataset.split must be three positive fractions summing to 1")
+        _check(isinstance(self.seed, int), "dataset.seed must be an integer")
+
+
+@dataclass(frozen=True)
+class NNTraining:
+    epochs: int
+    batch_size: int
+    learning_rate: float
+    momentum: float
+    patience: int
+    seed: int
+    output_weights: tuple
+
+    def __post_init__(self) -> None:
+        for name in ("epochs", "batch_size"):
+            v = getattr(self, name)
+            _check(isinstance(v, int) and v >= 1, f"training.{name} must be an integer >= 1")
+        _positive(self.learning_rate, "training.learning_rate")
+        _check(_is_number(self.momentum) and 0 <= self.momentum < 1, "training.momentum must be in [0, 1)")
+        _check(isinstance(self.patience, int) and self.patience >= 0, "training.patience must be an integer >= 0")
+        _check(len(self.output_weights) == 2 and all(_is_number(w) and w >= 0 for w in self.output_weights)
+               and sum(self.output_weights) > 0, "training.output_weights must be two non-negative numbers")
+
+
+@dataclass(frozen=True)
+class NNPersonalization:
+    enabled: bool
+    epochs: int
+    batch_size: int
+    learning_rate: float
+    momentum: float
+    anchor_lambda: float
+    demand_horizon_s: float
+    style_window_s: float
+    sample_every_n_steps: int
+    min_active_s: float
+    replay_max_sessions: int
+    replay_max_samples: int
+
+    def __post_init__(self) -> None:
+        _check(isinstance(self.enabled, bool), "personalization.enabled must be true/false")
+        for name in ("epochs", "batch_size", "sample_every_n_steps", "replay_max_sessions", "replay_max_samples"):
+            v = getattr(self, name)
+            _check(isinstance(v, int) and not isinstance(v, bool) and v >= 1,
+                   f"personalization.{name} must be an integer >= 1")
+        _positive(self.learning_rate, "personalization.learning_rate")
+        _check(_is_number(self.momentum) and 0 <= self.momentum < 1, "personalization.momentum must be in [0, 1)")
+        _non_negative(self.anchor_lambda, "personalization.anchor_lambda")
+        _positive(self.demand_horizon_s, "personalization.demand_horizon_s")
+        _positive(self.style_window_s, "personalization.style_window_s")
+        _non_negative(self.min_active_s, "personalization.min_active_s")
+
+
+@dataclass(frozen=True)
+class NNConfig:
+    architecture: NNArchitecture
+    dataset: NNDataset
+    training: NNTraining
+    personalization: NNPersonalization
+
+
+def parse_nn_config(raw: Mapping[str, Any]) -> NNConfig:
+    _check(set(raw) == {"architecture", "dataset", "training", "personalization"},
+           "neural network config needs exactly 'architecture', 'dataset', 'training' and 'personalization'")
+    return NNConfig(
+        _build(NNArchitecture, raw["architecture"], "architecture", ("layer_sizes",)),
+        _build(NNDataset, raw["dataset"], "dataset", ("split",)),
+        _build(NNTraining, raw["training"], "training", ("output_weights",)),
+        _build(NNPersonalization, raw["personalization"], "personalization"),
+    )
+
+
+def load_nn_config(path: Optional[os.PathLike] = None) -> NNConfig:
+    return parse_nn_config(_read_json(Path(path) if path else paths.NN_CONFIG_PATH))
 
 
 # --------------------------------------------------------------------------- #
@@ -538,7 +673,7 @@ class AppDefaults:
     session_min_minutes: int = 1
     session_max_minutes: int = 30
     default_road: str = "city"
-    default_mode: str = "normal"
+    default_mode: str = AUTO_MODE
 
     def __post_init__(self) -> None:
         for name in ("window_width", "window_height", "target_fps",
@@ -549,7 +684,7 @@ class AppDefaults:
         _check(self.session_min_minutes <= self.session_default_minutes <= self.session_max_minutes,
                "session minutes must satisfy min <= default <= max")
         _check(self.default_road in ROADS, f"default_road must be one of {ROADS}")
-        _check(self.default_mode in DRIVING_MODES, f"default_mode must be one of {DRIVING_MODES}")
+        _check(self.default_mode in SESSION_MODES, f"default_mode must be one of {SESSION_MODES}")
 
 
 @dataclass

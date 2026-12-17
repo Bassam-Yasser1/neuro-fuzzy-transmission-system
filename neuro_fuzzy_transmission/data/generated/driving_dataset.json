@@ -1,0 +1,27 @@
+{
+  "feature_names": [
+    "throttle_percent",
+    "throttle_rate_pct_per_s",
+    "vehicle_speed_kmh",
+    "vehicle_accel_m_s2",
+    "brake_percent",
+    "road_gradient_deg"
+  ],
+  "driver_classes": [
+    "calm",
+    "normal",
+    "aggressive"
+  ],
+  "episodes_per_class": 300,
+  "episode_duration_s": 60.0,
+  "record_every_n_steps": 6,
+  "sample_dt_s": 0.1,
+  "seed": 0,
+  "rows": 540000,
+  "rows_per_class": {
+    "calm": 180000,
+    "normal": 180000,
+    "aggressive": 180000
+  },
+  "generation_time_s": 904.4
+}

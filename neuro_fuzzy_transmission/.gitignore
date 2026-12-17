@@ -2,3 +2,10 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
+
+# driver profiles (per-machine user data)
+data/profiles.json
+data/profiles/
+
+# generated dataset (re-create with scripts/generate_dataset.py; the trained model in data/models/ is kept)
+data/generated/*.npz

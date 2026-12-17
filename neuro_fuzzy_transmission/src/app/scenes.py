@@ -1,4 +1,4 @@
-"""Application screens: main menu, pre-drive setup, settings and results.
+"""Application screens: main menu, driver profiles, pre-drive setup, settings and results.
 
 Each scene gets the :class:`App` (window, settings, audio, scene switching) and implements
 ``enter / exit / handle_event / update / draw``.  Scenes draw onto the fixed 1280 x 720 canvas.
@@ -7,16 +7,19 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+import numpy as np
 import pygame
 
+from src.app.profiles import MAX_NAME_LENGTH, MAX_PROFILES, ProfileError
 from src.app.session import DrivingSession, SessionSetup
+from src.hybrid.controller import style_score
 from src.simulation.road import Road
 from src.ui import theme as T
 from src.ui.graphs import render_session_graphs
 from src.ui.scenery import WorldView
 from src.ui.units import format_distance, format_duration, format_speed
-from src.ui.widgets import Button, Segmented, Slider, Stepper, Toggle
-from src.utils.config import DRIVING_MODES, ROADS
+from src.ui.widgets import Button, Segmented, Slider, Stepper, TextInput, Toggle
+from src.utils.config import AUTO_MODE, ROADS, SESSION_MODES
 
 ROAD_INFO = {
     "city": "Mostly level urban road, repeated stop-and-go. Buildings, streetlights, signs.",
@@ -24,9 +27,10 @@ ROAD_INFO = {
     "mountain": "Alternating uphill, level and downhill sections up to +/-10 degrees.",
 }
 MODE_INFO = {
-    "eco": "Earlier upshifts, avoids high RPM (shift-score bias +15).",
-    "normal": "Neutral fuzzy calibration (bias 0).",
-    "sport": "Later upshifts, tolerates higher RPM (bias -15).",
+    "eco": "Earlier upshifts, keeps the RPM low (shift-score bias +15).",
+    "normal": "Balanced, neutral shifting (bias 0).",
+    "sport": "Holds gears longer, downshifts sooner (bias -15).",
+    "auto": "Your car picks Eco / Normal / Sport from your driving style, learned by your neural network.",
 }
 
 
@@ -47,14 +51,23 @@ class MainMenuScene(Scene):
         super().__init__(app)
         cx = T.CANVAS_W // 2
         self.buttons = [
-            Button(pygame.Rect(cx - 150, 352, 300, 54), "START DRIVING", color=T.ACCENT, text_color=T.BLACK, size=22,
-                   on_click=lambda: app.switch("setup")),
-            Button(pygame.Rect(cx - 150, 420, 300, 54), "SETTINGS", size=22,
+            Button(pygame.Rect(cx - 150, 340, 300, 54), "START DRIVING", color=T.ACCENT, text_color=T.BLACK, size=22,
+                   on_click=self._start),
+            Button(pygame.Rect(cx - 150, 404, 300, 54), "PROFILES", size=22,
+                   on_click=lambda: app.switch("profiles")),
+            Button(pygame.Rect(cx - 150, 468, 300, 54), "SETTINGS", size=22,
                    on_click=lambda: app.switch("settings", return_to="menu")),
-            Button(pygame.Rect(cx - 150, 488, 300, 54), "EXIT", color=T.RED_DARK, size=22, on_click=app.quit),
+            Button(pygame.Rect(cx - 150, 532, 300, 54), "EXIT", color=T.RED_DARK, size=22, on_click=app.quit),
         ]
         self.world = WorldView(pygame.Rect(0, 0, T.CANVAS_W, T.CANVAS_H), Road("highway", 7), "highway", seed=7)
         self._distance = 0.0
+
+    def _start(self) -> None:
+        """Driving needs a driver profile: without one, create/pick it first, then continue to setup."""
+        if self.app.profiles.active is None:
+            self.app.switch("profiles", return_to="setup")
+        else:
+            self.app.switch("setup")
 
     def handle_event(self, event: pygame.event.Event) -> None:
         for b in self.buttons:
@@ -76,14 +89,201 @@ class MainMenuScene(Scene):
                     "decides the gear shifts", (cx, 238), 18, T.MUTED, anchor="center")
         T.draw_text(surface, "Nissan-inspired educational simulation with generic illustrative vehicle parameters",
                     (cx, 264), 16, T.MUTED, anchor="center")
+        active = self.app.profiles.active
+        if active is not None:
+            T.draw_text(surface, f"Driver:  {active.name}", (cx, 306), 22, T.TEXT, anchor="center", bold=True)
+        else:
+            T.draw_text(surface, "No driver profile yet - create one to start driving", (cx, 306), 18, T.AMBER,
+                        anchor="center")
         for b in self.buttons:
             b.draw(surface)
-        est = self.app.hybrid_cfg.estimator_type
-        note = ("Demand estimator: placeholder heuristic (Track B neural network pending)" if est == "heuristic"
-                else "Demand estimator: trained neural network")
-        T.draw_text(surface, note, (cx, T.CANVAS_H - 48), 15, T.AMBER if est == "heuristic" else T.GREEN, anchor="center")
+        nn = self.app.uses_neural_network
+        note = ("Demand estimator: trained neural network - each driver profile's car learns from its driver"
+                if nn else "Demand estimator: placeholder heuristic (no trained neural network found)")
+        T.draw_text(surface, note, (cx, T.CANVAS_H - 48), 15, T.GREEN if nn else T.AMBER, anchor="center")
         T.draw_text(surface, "Mouse: pedals and buttons   |   I / O: ignition on / off   |   Esc: pause",
                     (cx, T.CANVAS_H - 24), 15, T.MUTED, anchor="center")
+
+
+# --------------------------------------------------------------------------- driver profiles
+class ProfilesScene(Scene):
+    """Create, pick, rename and delete driver profiles.  The highlighted row is the active driver."""
+
+    ROW_H, ROW_GAP = 50, 6
+
+    def __init__(self, app) -> None:
+        super().__init__(app)
+        self.panel = pygame.Rect(170, 50, 940, 620)
+        self.list_rect = pygame.Rect(self.panel.x + 36, 150, 520, MAX_PROFILES * (self.ROW_H + self.ROW_GAP))
+        rx, rw = self.list_rect.right + 36, self.panel.right - self.list_rect.right - 72
+        self.name_input = TextInput(pygame.Rect(rx, 178, rw, 50), max_length=MAX_NAME_LENGTH,
+                                    placeholder="Driver name...", on_submit=lambda _: self._create())
+        self.create_btn = Button(pygame.Rect(rx, 242, rw, 48), "CREATE PROFILE", color=T.GREEN, text_color=T.BLACK,
+                                 size=19, on_click=self._create)
+        self.rename_btn = Button(pygame.Rect(rx, 302, rw, 48), "RENAME SELECTED", size=19, on_click=self._rename)
+        self.delete_btn = Button(pygame.Rect(rx, 362, rw, 48), "DELETE SELECTED", color=T.RED_DARK, size=19,
+                                 on_click=self._delete)
+        self.done_btn = Button(pygame.Rect(rx, self.panel.bottom - 82, rw, 52), "DONE", color=T.ACCENT,
+                               text_color=T.BLACK, size=21, on_click=self._done)
+        self.return_to = "menu"
+        self.confirm_delete: Optional[str] = None
+        self.message: Optional[str] = None
+        self.message_ok = True
+
+    # ------------------------------------------------------------------ helpers
+    def row_rects(self) -> list:
+        x, y, w = self.list_rect.x, self.list_rect.y, self.list_rect.w
+        return [pygame.Rect(x, y + i * (self.ROW_H + self.ROW_GAP), w, self.ROW_H)
+                for i in range(len(self.app.profiles.profiles))]
+
+    def _say(self, text: str, ok: bool = True) -> None:
+        self.message, self.message_ok = text, ok
+
+    def _run(self, action, success: str) -> bool:
+        """Run a store operation; report ProfileError / save failures on screen instead of crashing."""
+        self.confirm_delete = None
+        try:
+            action()
+        except ProfileError as exc:
+            self._say(str(exc), ok=False)
+            return False
+        except OSError as exc:
+            self._say(f"Could not save profiles: {exc}", ok=False)
+            return False
+        self._say(success)
+        return True
+
+    # ------------------------------------------------------------------ actions
+    def _create(self) -> None:
+        name = self.name_input.value
+        if self._run(lambda: self.app.create_profile(name), f"Created profile '{' '.join(name.split())}'"):
+            self.name_input.value = ""
+
+    def _rename(self) -> None:
+        active = self.app.profiles.active
+        if active is None:
+            self._say("Select a profile to rename", ok=False)
+            return
+        name = self.name_input.value
+        if self._run(lambda: self.app.profiles.rename(active.id, name), f"Renamed to '{' '.join(name.split())}'"):
+            self.name_input.value = ""
+
+    def _delete(self) -> None:
+        active = self.app.profiles.active
+        if active is None:
+            self._say("Select a profile to delete", ok=False)
+            return
+        if self.confirm_delete != active.id:              # first click arms, second click deletes
+            self.confirm_delete = active.id
+            self._say(f"Click DELETE again to remove '{active.name}' and its statistics", ok=False)
+            return
+        self._run(lambda: self.app.delete_profile(active.id), f"Deleted profile '{active.name}'")
+
+    def _select(self, profile_id: str) -> None:
+        if self._run(lambda: self.app.select_profile(profile_id), ""):
+            self.message = None
+
+    def _done(self) -> None:
+        if self.return_to == "setup" and self.app.profiles.active is not None:
+            self.app.switch("setup")
+        else:
+            self.app.switch("menu")
+
+    # ------------------------------------------------------------------ scene
+    def enter(self, return_to: str = "menu", **kwargs) -> None:
+        self.return_to = return_to
+        self.confirm_delete = None
+        self.message = None
+        self.name_input.value = ""
+        self.name_input.focused = not self.app.profiles.profiles     # first run: type straight away
+        try:
+            pygame.key.start_text_input()
+        except pygame.error:                                         # pragma: no cover - headless edge cases
+            pass
+
+    def exit(self) -> None:
+        self.name_input.focused = False
+
+    def handle_event(self, event: pygame.event.Event) -> None:
+        if self.name_input.handle_event(event):
+            return
+        for b in (self.create_btn, self.rename_btn, self.delete_btn, self.done_btn):
+            b.handle_event(event)
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for p, r in zip(list(self.app.profiles.profiles), self.row_rects()):
+                if r.collidepoint(event.pos):
+                    self._select(p.id)
+                    break
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            self._done()
+
+    def update(self, dt: float) -> None:
+        self.name_input.update(dt)
+
+    def draw(self, surface: pygame.Surface) -> None:
+        surface.fill(T.BG)
+        T.draw_panel(surface, self.panel, radius=16)
+        T.draw_text(surface, "DRIVER PROFILES", (self.panel.centerx, 82), 32, T.TEXT, anchor="center", bold=True)
+        store = self.app.profiles
+        T.draw_text(surface, f"PROFILES ({len(store.profiles)}/{MAX_PROFILES})  -  click one to drive as it",
+                    (self.list_rect.x, 122), 16, T.MUTED, bold=True)
+        if not store.profiles:
+            T.draw_text(surface, "No profiles yet. Type a name on the right and press CREATE.",
+                        (self.list_rect.x + 10, self.list_rect.y + 16), 17, T.MUTED)
+        for p, r in zip(store.profiles, self.row_rects()):
+            is_active = p.id == store.active_id
+            T.draw_panel(surface, r, fill=T.shade(T.ACCENT, 0.35) if is_active else T.PANEL_LIGHT,
+                         border=T.ACCENT if is_active else T.BORDER, radius=8, width=2 if is_active else 1)
+            T.draw_text(surface, p.name, (r.x + 16, r.centery), 21, T.TEXT, anchor="midleft", bold=is_active)
+            st = p.stats
+            info = (f"{st.sessions} drive{'s' if st.sessions != 1 else ''}  |  "
+                    f"{format_distance(st.distance_km * 1000.0, self.app.config.user.speed_unit)}")
+            T.draw_text(surface, info, (r.right - 16, r.centery), 15, T.MUTED, anchor="midright")
+            if self.app.uses_neural_network and p.learning.style is not None:
+                tag = T.mode_tag(self.app.mode_for_style(p.learning.style), style_score(p.learning.style))
+                iw = T.text_size(info, 15)[0]
+                T.draw_text(surface, tag, (r.right - 32 - iw, r.centery), 15,
+                            T.MODE_COLORS[self.app.mode_for_style(p.learning.style)],
+                            anchor="midright", bold=True)
+        rx = self.name_input.rect.x
+        T.draw_text(surface, "NAME (new profile or rename)", (rx, 150), 16, T.MUTED, bold=True)
+        self.name_input.draw(surface)
+        self.delete_btn.label = "CONFIRM DELETE" if self.confirm_delete else "DELETE SELECTED"
+        for b in (self.create_btn, self.rename_btn, self.delete_btn):
+            b.draw(surface)
+        active = store.active
+        if active is not None:
+            T.draw_text(surface, "ACTIVE DRIVER", (rx, 432), 15, T.MUTED, bold=True)
+            T.draw_text(surface, active.name, (rx, 454), 22, T.ACCENT, bold=True)
+            T.draw_text(surface, f"Last setup: {T.ROAD_LABELS[active.road]}, {T.MODE_LABELS[active.mode]}, "
+                        f"{active.duration_min} min", (rx, 486), 14, T.MUTED)
+            T.draw_text(surface, f"Fuel used: {active.stats.fuel_l:.2f} L   Time: "
+                        f"{format_duration(active.stats.drive_time_s)}", (rx, 506), 14, T.MUTED)
+            if self.app.uses_neural_network:
+                self._draw_learning(surface, active, rx, self.name_input.rect.w)
+        if self.message:
+            T.draw_text(surface, self.message, (self.panel.centerx, self.panel.bottom - 16), 15,
+                        T.GREEN if self.message_ok else T.AMBER, anchor="center", bold=True)
+        self.done_btn.label = ("CONTINUE" if self.return_to == "setup" and active is not None else "DONE")
+        self.done_btn.draw(surface)
+
+
+    def _draw_learning(self, surface: pygame.Surface, profile, x: int, w: int) -> None:
+        """The mode the profile's personal neural network has learned (style score 0..100)."""
+        lrn = profile.learning
+        status = self.app.learning_status.get(profile.id, "")
+        T.draw_text(surface, "YOUR CAR'S MODE (learned)", (x, 530), 13, T.MUTED, bold=True)
+        if lrn.style is None:
+            text = "learning..." if status == "learning" else "Normal 50 - drive to teach your car"
+            T.draw_text(surface, text, (x + w, 530), 13, T.MUTED, anchor="topright")
+        else:
+            mode = self.app.mode_for_style(lrn.style)
+            T.draw_text(surface, f"{T.mode_tag(mode, style_score(lrn.style))}  "
+                        f"({lrn.sessions} drive{'s' if lrn.sessions != 1 else ''})",
+                        (x + w, 530), 13, T.MODE_COLORS[mode], anchor="topright", bold=True)
+        T.draw_style_meter(surface, pygame.Rect(x, 552, w, 10), lrn.style)
+        T.draw_text(surface, "eco 0", (x, 566), 12, T.MUTED)
+        T.draw_text(surface, "100 sport", (x + w, 566), 12, T.MUTED, anchor="topright")
 
 
 # --------------------------------------------------------------------------- pre-drive setup
@@ -94,7 +294,7 @@ class SetupScene(Scene):
         x, w = self.panel.x + 40, self.panel.w - 80
         limits = app.config.app
         self.road = Segmented(pygame.Rect(x, 190, w, 48), [(r, T.ROAD_LABELS[r]) for r in ROADS], app.last_setup.road)
-        self.mode = Segmented(pygame.Rect(x, 310, w, 48), [(m, T.MODE_LABELS[m]) for m in DRIVING_MODES],
+        self.mode = Segmented(pygame.Rect(x, 310, w, 48), [(m, T.MODE_LABELS[m]) for m in SESSION_MODES],
                               app.last_setup.mode, colors=T.MODE_COLORS)
         self.duration = Stepper(pygame.Rect(x + 200, 430, w - 400, 48), app.last_setup.duration_min,
                                 limits.session_min_minutes, limits.session_max_minutes, suffix=" min")
@@ -116,6 +316,7 @@ class SetupScene(Scene):
             self.error = err
             return
         self.app.last_setup = setup
+        self.app.remember_setup(setup)
         self.app.switch("driving", setup=setup)
 
     def handle_event(self, event: pygame.event.Event) -> None:
@@ -128,25 +329,52 @@ class SetupScene(Scene):
         surface.fill(T.BG)
         T.draw_panel(surface, self.panel, radius=16)
         T.draw_text(surface, "PRE-DRIVE SETUP", (self.panel.centerx, 125), 32, T.TEXT, anchor="center", bold=True)
+        active = self.app.profiles.active
+        if active is not None:
+            T.draw_text(surface, f"Driver: {active.name}", (self.panel.right - 30, 105), 16, T.ACCENT,
+                        anchor="topright", bold=True)
         x = self.panel.x + 40
         T.draw_text(surface, "ROAD ENVIRONMENT", (x, 165), 16, T.MUTED, bold=True)
         self.road.draw(surface)
         T.draw_text(surface, ROAD_INFO[self.road.value], (x, 250), 15, T.MUTED)
-        T.draw_text(surface, "DRIVING MODE (controller calibration preset)", (x, 285), 16, T.MUTED, bold=True)
+        T.draw_text(surface, "DRIVING MODE", (x, 285), 16, T.MUTED, bold=True)
         self.mode.draw(surface)
-        T.draw_text(surface, MODE_INFO[self.mode.value], (x, 370), 15, T.MUTED)
+        if self.mode.value == AUTO_MODE:
+            self._draw_adaptive_info(surface, active, x)
+        else:
+            T.draw_text(surface, MODE_INFO[self.mode.value], (x, 370), 15, T.MUTED)
         limits = self.app.config.app
         T.draw_text(surface, f"SESSION DURATION ({limits.session_min_minutes}-{limits.session_max_minutes} minutes; "
                     "End early anytime with the red End button)", (x, 405), 16, T.MUTED, bold=True)
         self.duration.draw(surface)
-        T.draw_text(surface, "The session starts stationary in 1st gear with the ignition OFF. Press I or the "
-                    "dashboard ignition button to start the engine.", (x, 500), 15, T.MUTED)
-        T.draw_text(surface, "Accelerator and brake are two independent mouse sliders (spring-return on release).",
-                    (x, 522), 15, T.MUTED)
+        y = T.draw_wrapped_text(surface, "The session starts stationary in 1st gear with the ignition OFF. Press I or "
+                                "the dashboard ignition button to start the engine.", (x, 488),
+                                self.panel.w - 80, 15, T.MUTED)
+        T.draw_wrapped_text(surface, "Accelerator and brake are two independent mouse sliders (spring-return on "
+                            "release).", (x, y), self.panel.w - 80, 15, T.MUTED)
         if self.error:
-            T.draw_text(surface, self.error, (self.panel.centerx, 548), 16, T.RED, anchor="center", bold=True)
+            T.draw_text(surface, self.error, (self.panel.centerx, 556), 16, T.RED, anchor="center", bold=True)
         self.back.draw(surface)
         self.start.draw(surface)
+
+
+    def _draw_adaptive_info(self, surface: pygame.Surface, profile, x: int) -> None:
+        """Adaptive: which mode the driver's network has learned (the drive starts in it)."""
+        if not self.app.uses_neural_network:
+            T.draw_text(surface, "No trained neural network found: Adaptive drives as Normal.", (x, 370), 15, T.AMBER)
+            return
+        style = profile.learning.style if profile is not None else None
+        mode = self.app.mode_for_style(style)
+        tag = T.mode_tag(mode, style_score(style) if style is not None else 50)
+        if style is None:
+            rest = " - new driver: starts in Normal; your car learns your style after every drive."
+        else:
+            n = profile.learning.sessions
+            rest = f" - learned from {n} drive{'s' if n != 1 else ''}; it can still change while you drive."
+        T.draw_text(surface, "Your style now: ", (x, 370), 15, T.MUTED)
+        x2 = x + T.text_size("Your style now: ", 15)[0]
+        T.draw_text(surface, tag, (x2, 370), 15, T.MODE_COLORS[mode], bold=True)
+        T.draw_text(surface, rest, (x2 + T.text_size(tag, 15, bold=True)[0], 370), 15, T.MUTED)
 
 
 # --------------------------------------------------------------------------- settings
@@ -216,8 +444,8 @@ class SettingsScene(Scene):
         self.unit.draw(surface)
         audio = self.app.audio
         note = ("Audio unavailable on this system (mixer could not be opened)." if not audio.available else
-                "Engine sound: synthesised 4-cylinder (no recordings bundled)." if audio.synthesized else
-                "Engine sound: recordings from assets/audio/.")
+                "Engine sound: real-time synthesised sport turbo-4 (add recordings to assets/audio/)." if audio.synthesized
+                else f"Engine sound: {len(audio.recordings)} recordings from assets/audio/.")
         T.draw_text(surface, note, (self.panel.centerx, 490), 15, T.MUTED, anchor="center")
         T.draw_text(surface, "Saved to config/app_settings.json", (self.panel.centerx, 512), 14, T.MUTED, anchor="center")
         if self.status:
@@ -226,6 +454,22 @@ class SettingsScene(Scene):
 
 
 # --------------------------------------------------------------------------- results
+def session_style(session: DrivingSession, fallback_model=None) -> Optional[float]:
+    """Mean NN style output (0 calm .. 1 aggressive) over the session's active driving, or None.
+
+    Measured after the drive; a fixed-mode drive (no network while driving) uses ``fallback_model``."""
+    model = getattr(session.controller.estimator, "model", None) or fallback_model
+    if model is None:
+        return None
+    F = session.drive_features()
+    if len(F) == 0:
+        return None
+    active = (F[:, 0] > 2.0) | (F[:, 4] > 2.0) | (F[:, 2] > 3.0)
+    if active.sum() < 60:
+        return None
+    return float(np.mean(model.predict(F[active][::3])[:, 1]))
+
+
 class ResultsScene(Scene):
     def __init__(self, app) -> None:
         super().__init__(app)
@@ -239,6 +483,11 @@ class ResultsScene(Scene):
     def enter(self, session: Optional[DrivingSession] = None, **kwargs) -> None:
         self.session = session
         self.graphs = {}
+        active = self.app.profiles.active
+        self.profile_id = active.id if active is not None else None
+        self.style_before = (self.app.style_before.get(active.id, active.learning.style)
+                             if active is not None else None)
+        self.drive_style = session_style(session, self.app.base_model) if session is not None else None
         if session is not None and session.result is not None:
             self.graphs = render_session_graphs(session.result, size=(405, 230), unit=self.app.config.user.speed_unit,
                                                 max_safe_rpm=self.app.vehicle_cfg.engine.max_safe_rpm)
@@ -266,15 +515,56 @@ class ResultsScene(Scene):
     def _meta(self) -> list:
         s = self.session
         m: Dict[str, Any] = s.metrics or {}
+        active = self.app.profiles.active
         return [
+            ("Driver", active.name if active is not None else "-"),
             ("Road", T.ROAD_LABELS[s.setup.road]),
-            ("Driving mode", T.MODE_LABELS[s.setup.mode]),
+            ("Driving mode", self._mode_text()),
             ("Requested duration", format_duration(s.setup.duration_s)),
             ("Actual elapsed", format_duration(m.get("elapsed_s", 0.0))),
             ("Ended by", {"timer": "timer expiry", "user": "End button"}.get(s.end_reason or "", s.end_reason or "-")),
             ("Max speed / RPM", f"{format_speed(m.get('max_speed_kmh', 0.0), self.app.config.user.speed_unit)} / "
                                 f"{m.get('max_rpm', 0.0):.0f} rpm"),
         ]
+
+    def _mode_text(self) -> str:
+        s = self.session
+        if s.setup.mode != AUTO_MODE:
+            return T.MODE_LABELS[s.setup.mode]
+        if self.drive_style is None:
+            return f"Adaptive ({T.MODE_LABELS[s.active_mode]})"
+        return f"Adaptive ({T.mode_tag(self.app.mode_for_style(self.drive_style), style_score(self.drive_style))})"
+
+    def _tag(self, style: Optional[float]) -> str:
+        if style is None:
+            return "Normal 50"
+        return T.mode_tag(self.app.mode_for_style(style), style_score(style))
+
+    def _draw_learning(self, surface: pygame.Surface) -> None:
+        """One line: this drive's style score, and how the profile's car mode changed after it."""
+        parts = []
+        if self.drive_style is not None:
+            parts.append((f"This drive: {self._tag(self.drive_style)}",
+                          T.MODE_COLORS[self.app.mode_for_style(self.drive_style)]))
+        p = self.app.profiles.get(self.profile_id)
+        if p is not None:
+            status = self.app.learning_status.get(p.id, "")
+            if status == "learning":
+                parts.append((f"{p.name}'s car is learning from this drive...", T.MUTED))
+            elif status == "updated" and p.learning.style is not None:
+                before, now = self._tag(self.style_before), self._tag(p.learning.style)
+                parts.append((f"{p.name}'s car: {before} -> {now}",
+                              T.MODE_COLORS[self.app.mode_for_style(p.learning.style)]))
+            elif status.startswith("skipped"):
+                parts.append(("Car not updated: " + status.split(": ", 1)[-1], T.MUTED))
+        if not parts:
+            return
+        widths = [T.text_size(t, 15, bold=True)[0] for t, _ in parts]
+        gap = 40
+        x = T.CANVAS_W // 2 - (sum(widths) + gap * (len(parts) - 1)) // 2
+        for (text, color), w in zip(parts, widths):
+            T.draw_text(surface, text, (x, 387), 15, color, bold=True)
+            x += w + gap
 
     def draw(self, surface: pygame.Surface) -> None:
         surface.fill(T.BG)
@@ -294,12 +584,14 @@ class ResultsScene(Scene):
             T.draw_text(surface, v, (left.right - 20, y), 17, T.ACCENT, anchor="topright", bold=True)
         T.draw_text(surface, "SESSION", (right.x + 20, right.y + 14), 16, T.MUTED, bold=True)
         for i, (k, v) in enumerate(self._meta()):
-            y = right.y + 48 + i * 40
+            y = right.y + 44 + i * 36
             T.draw_text(surface, k, (right.x + 20, y), 17, T.TEXT)
             T.draw_text(surface, v, (right.right - 20, y), 17, T.TEXT, anchor="topright", bold=True)
-        if self.app.hybrid_cfg.estimator_type == "heuristic":
+        if not self.app.uses_neural_network:
             T.draw_text(surface, "Development build: demand estimated by the placeholder heuristic, not the neural network.",
                         (T.CANVAS_W // 2, 395), 14, T.AMBER, anchor="center")
+        else:
+            self._draw_learning(surface)
         xs = (30, 437, 845)
         for key, x in zip(("speed", "rpm", "gear"), xs):
             g = self.graphs.get(key)

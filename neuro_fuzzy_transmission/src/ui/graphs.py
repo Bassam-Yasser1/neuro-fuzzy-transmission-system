@@ -9,6 +9,7 @@ import pygame
 from src.evaluation.telemetry import SessionResult
 from src.ui import theme as T
 from src.ui.units import kmh_to_unit, unit_label
+from src.utils.config import NUM_GEARS
 
 
 def _hex(c: T.Color) -> str:
@@ -43,8 +44,8 @@ def render_session_graphs(result: SessionResult, size: Tuple[int, int] = (400, 2
         ax.set_facecolor(_hex((16, 20, 27)))
         if key == "gear":
             ax.step(t, y, where="post", color=color, linewidth=1.8)
-            ax.set_yticks([1, 2, 3, 4])
-            ax.set_ylim(0.5, 4.5)
+            ax.set_yticks(list(range(1, NUM_GEARS + 1)))
+            ax.set_ylim(0.5, NUM_GEARS + 0.5)
         else:
             ax.plot(t, y, color=color, linewidth=1.5)
             ax.set_ylim(bottom=0)

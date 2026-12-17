@@ -39,7 +39,8 @@ def probe_modes(bias: Dict[str, float], throttle_pct: float, duration_s: float =
     out: Dict[str, dict] = {}
     for mode in MODES:
         vehicle = Vehicle(cfg, ConstantGradientRoad(gradient_deg))
-        controller = HybridController(cfg, fuzzy=fuzzy_with_bias(bias), mode=mode)
+        # Style-neutral: this probes the mode biases themselves, not a driver's learned style.
+        controller = HybridController(cfg, fuzzy=fuzzy_with_bias(bias), mode=mode, use_style=False)
         result = run_session(vehicle, controller, lambda t, s: (throttle_pct, 0.0), duration_s,
                              SessionRecorder(cfg))
         m = compute_metrics(result, min_distance_km=cfg.simulation.min_distance_for_consumption_km)

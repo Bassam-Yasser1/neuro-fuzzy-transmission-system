@@ -48,5 +48,15 @@ class MembershipFunction:
         return trapezoid(x, *self._p)
 
     def degree(self, x: float) -> float:
-        """Scalar membership degree in [0, 1]."""
-        return float(self(x))
+        """Scalar membership degree in [0, 1] (pure-Python fast path, same result as ``__call__``)."""
+        a, b, c, d = self._p if len(self._p) == 4 else (self._p[0], self._p[1], self._p[1], self._p[2])
+        x = float(x)
+        if b > a:
+            rising = min(max((x - a) / (b - a), 0.0), 1.0)
+        else:
+            rising = 1.0 if x >= b else 0.0
+        if d > c:
+            falling = min(max((d - x) / (d - c), 0.0), 1.0)
+        else:
+            falling = 1.0 if x <= c else 0.0
+        return min(rising, falling)

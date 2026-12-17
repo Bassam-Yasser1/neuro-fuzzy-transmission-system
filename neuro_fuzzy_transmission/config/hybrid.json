@@ -1,6 +1,6 @@
 {
   "estimator": {
-    "type": "heuristic",
+    "type": "neural_network",
     "model_path": "data/models/demand_nn.json",
     "heuristic_rate_gain": 0.25
   },
@@ -57,5 +57,11 @@
   "safety": {
     "reversal_lockout_s": 3.0,
     "history_size": 2000
+  },
+  "style": {
+    "score_bias_gain": 12.0,
+    "ema_time_constant_s": 8.0,
+    "auto_mode_thresholds": [0.35, 0.65],
+    "auto_mode_hysteresis": 0.03
   }
 }

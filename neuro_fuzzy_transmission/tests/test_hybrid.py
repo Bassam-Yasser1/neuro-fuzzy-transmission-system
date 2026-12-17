@@ -10,6 +10,7 @@ from src.fuzzy import FuzzyController, ShiftRequest
 from src.hybrid import (FeatureExtractor, HeuristicDemandEstimator, HybridController,
                         ShiftSafetyLayer, create_estimator)
 from src.hybrid import safety as S
+from src.hybrid.estimators import NeuralDemandEstimator
 from src.simulation import ConstantGradientRoad, Vehicle
 from src.simulation.engine import IgnitionState
 from src.utils import paths
@@ -89,10 +90,13 @@ class EstimatorTests(unittest.TestCase):
             self.e.predict(np.zeros(5))
 
     def test_factory(self):
-        self.assertIsInstance(create_estimator(HCFG), HeuristicDemandEstimator)
         raw = json.load(open(paths.HYBRID_CONFIG_PATH))
+        raw["estimator"]["type"] = "heuristic"
+        self.assertIsInstance(create_estimator(parse_hybrid_config(raw)), HeuristicDemandEstimator)
         raw["estimator"]["type"] = "neural_network"
-        with self.assertRaises(NotImplementedError):
+        self.assertIsInstance(create_estimator(parse_hybrid_config(raw)), NeuralDemandEstimator)
+        raw["estimator"]["model_path"] = "data/models/missing_model.json"
+        with self.assertRaises(FileNotFoundError):
             create_estimator(parse_hybrid_config(raw))
 
 
@@ -119,24 +123,24 @@ class SafetyLayerTests(unittest.TestCase):
         self.assertEqual(d.target_gear, 2)
 
     def test_gear_bounds_are_enforced_and_ignored_not_rejected(self):
-        d = self.decide(running_vehicle(80, 4), UP)
+        d = self.decide(running_vehicle(80, 5), UP)
         self.assertIsNone(d.target_gear)
         self.assertEqual((d.reason, d.rejected), (S.GEAR_LIMIT, False))
         d = self.decide(running_vehicle(10, 1), DOWN)
         self.assertEqual((d.reason, d.shift), (S.GEAR_LIMIT, False))
 
     def test_never_targets_an_invalid_gear(self):
-        for gear in range(1, 5):
+        for gear in range(1, 6):
             for req in (UP, DOWN, KEEP):
                 for speed in (0, 3, 10, 40, 90, 150):
                     v = running_vehicle(speed, gear)
                     d = ShiftSafetyLayer(VCFG, HCFG).decide(req, v.state)
                     if d.shift:
-                        self.assertIn(d.target_gear, (1, 2, 3, 4))
+                        self.assertIn(d.target_gear, (1, 2, 3, 4, 5))
 
     def test_throttle_off_downshift_is_deferred_until_the_lower_gear_is_comfortable(self):
         limit = VCFG.transmission.coast_downshift_max_rpm
-        # 4th at 90 km/h: 3rd would run at ~3300 rpm (> limit) -> deferred, counted as ignored
+        # 4th at 90 km/h: 3rd would run at ~4300 rpm (> limit) -> deferred, counted as ignored
         v = running_vehicle(90, 4)
         self.assertGreater(self.layer.projected_rpm(v.state, 3), limit)
         d = self.layer.register(self.decide(v, DOWN))
@@ -148,7 +152,7 @@ class SafetyLayerTests(unittest.TestCase):
         self.assertTrue(d.shift)
         self.assertEqual(d.target_gear, 3)
         # slower, 3rd would be below the limit -> accepted even with the throttle released
-        v = running_vehicle(60, 4)
+        v = running_vehicle(45, 4)
         self.assertLessEqual(self.layer.projected_rpm(v.state, 3), limit)
         d = ShiftSafetyLayer(VCFG, HCFG).decide(DOWN, v.state)
         self.assertTrue(d.shift)
@@ -249,12 +253,12 @@ class StubFuzzy(FuzzyController):
         self.calls = []
 
     def evaluate_detailed(self, driver_demand, engine_rpm, engine_load, road_gradient,
-                          brake_pressure, driving_mode=None):
+                          brake_pressure, driving_mode=None, extra_bias=0.0):
         self.calls.append(dict(driver_demand=driver_demand, engine_rpm=engine_rpm,
                                engine_load=engine_load, road_gradient=road_gradient,
-                               brake_pressure=brake_pressure))
+                               brake_pressure=brake_pressure, extra_bias=extra_bias))
         return super().evaluate_detailed(driver_demand, engine_rpm, engine_load, road_gradient,
-                                         brake_pressure, driving_mode)
+                                         brake_pressure, driving_mode, extra_bias)
 
 
 class ConstantEstimator:
@@ -387,18 +391,18 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(v.state.gear, 1)
 
     def test_braking_from_speed_downshifts_gradually_one_gear_at_a_time(self):
-        """Gradual downshift while braking (README design decision 1): 4 -> 3 -> 2 -> 1."""
+        """Gradual downshift while braking (README design decision 1): 5 -> 4 -> 3 -> 2 -> 1."""
         limit = VCFG.transmission.coast_downshift_max_rpm
         for mode in ("eco", "normal", "sport"):
             v, hc = self.fresh(mode=mode)
-            v.reset(initial_speed_kmh=100.0, gear=4, engine_running=True)
+            v.reset(initial_speed_kmh=100.0, gear=5, engine_running=True)
             v.step(0, 0)
             events = []
             drive(hc, v, 30, 0.0, brake=50.0,
                   tick=lambda o, s: events.append((o.decision, s)) if o.decision.shift else None)
             self.assertLess(v.state.speed_kmh, 1.0)
             gears = [d.target_gear for d, _ in events]
-            self.assertEqual(gears, [3, 2, 1], (mode, gears))                 # one gear at a time
+            self.assertEqual(gears, [4, 3, 2, 1], (mode, gears))                 # one gear at a time
             self.assertTrue(all(d.reason == S.ACCEPTED for d, _ in events), mode)  # fuzzy, not the standstill rule
             for d, _ in events:
                 self.assertLessEqual(d.projected_rpm, limit + 1e-6)             # paced by the RPM limit
@@ -410,10 +414,10 @@ class ControllerTests(unittest.TestCase):
 
     def test_light_braking_in_top_gear_at_cruise_rpm_holds_the_gear(self):
         v, hc = self.fresh()
-        v.reset(initial_speed_kmh=100.0, gear=4, engine_running=True)      # ~2550 rpm in 4th
+        v.reset(initial_speed_kmh=100.0, gear=5, engine_running=True)      # ~2560 rpm in 5th
         v.step(0, 0)
         drive(hc, v, 2, 0.0, brake=10.0)
-        self.assertEqual(v.state.gear, 4)
+        self.assertEqual(v.state.gear, 5)
         self.assertFalse(v.state.shifting)
 
     def test_uphill_heavy_load_does_not_upshift_early(self):

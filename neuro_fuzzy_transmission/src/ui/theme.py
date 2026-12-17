@@ -28,9 +28,9 @@ PURPLE = (175, 120, 255)
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
 
-MODE_COLORS = {"eco": GREEN, "normal": BLUE, "sport": RED}
+MODE_COLORS = {"eco": GREEN, "normal": BLUE, "sport": RED, "auto": PURPLE}
 ROAD_LABELS = {"city": "City", "highway": "Highway", "mountain": "Mountain"}
-MODE_LABELS = {"eco": "Eco", "normal": "Normal", "sport": "Sport"}
+MODE_LABELS = {"eco": "Eco", "normal": "Normal", "sport": "Sport", "auto": "Adaptive"}   # auto: the driver's NN
 
 _FONT_FAMILIES = "bahnschrift,segoeui,verdana,arial"
 _MONO_FAMILIES = "consolas,couriernew,monospace"
@@ -91,6 +91,25 @@ def text_size(text: str, size: int = 18, bold: bool = False, mono: bool = False)
     return font(size, bold, mono).size(text)
 
 
+def draw_wrapped_text(surface: pygame.Surface, text: str, pos: Tuple[int, int], max_width: int, size: int = 18,
+                      color: Color = TEXT, bold: bool = False, line_gap: int = 2) -> int:
+    """Draw ``text`` word-wrapped to ``max_width`` starting at top-left ``pos``; return the y below it."""
+    x, y = pos
+    line = ""
+    for word in text.split():
+        trial = f"{line} {word}" if line else word
+        if line and text_size(trial, size, bold)[0] > max_width:
+            draw_text(surface, line, (x, y), size, color, bold=bold)
+            y += text_size(line, size, bold)[1] + line_gap
+            line = word
+        else:
+            line = trial
+    if line:
+        draw_text(surface, line, (x, y), size, color, bold=bold)
+        y += text_size(line, size, bold)[1] + line_gap
+    return y
+
+
 def draw_panel(surface: pygame.Surface, rect: pygame.Rect, fill: Color = PANEL, border: Optional[Color] = BORDER,
                radius: int = 10, width: int = 1) -> None:
     pygame.draw.rect(surface, fill, rect, border_radius=radius)
@@ -122,3 +141,47 @@ def polygon_aa(surface: pygame.Surface, color: Color, points: Sequence[Tuple[flo
         return
     pygame.draw.polygon(surface, color, points)
     pygame.draw.aalines(surface, color, True, points)
+
+
+# --------------------------------------------------------------------------- driving style (per-profile NN)
+STYLE_CALM, STYLE_AGGRESSIVE = GREEN, RED
+
+
+def style_label(style: Optional[float]) -> str:
+    if style is None:
+        return "Not learned yet"
+    if style < 0.35:
+        return "Calm"
+    if style < 0.65:
+        return "Balanced"
+    return "Aggressive"
+
+
+def mode_tag(mode: str, score: Optional[int] = None) -> str:
+    """'Sport 72' (auto mode with a learned style score) or just 'Sport'."""
+    return MODE_LABELS[mode] if score is None else f"{MODE_LABELS[mode]} {score}"
+
+
+def style_color(style: Optional[float]) -> Color:
+    if style is None:
+        return MUTED
+    s = min(max(style, 0.0), 1.0)
+    return lerp_color(STYLE_CALM, AMBER, s * 2) if s < 0.5 else lerp_color(AMBER, STYLE_AGGRESSIVE, s * 2 - 1)
+
+
+def draw_style_meter(surface: pygame.Surface, rect: pygame.Rect, style: Optional[float],
+                     previous: Optional[float] = None) -> None:
+    """Calm-to-aggressive gradient bar with a marker at ``style`` (and a faint one at ``previous``)."""
+    steps = max(2, rect.w // 4)
+    for i in range(steps):
+        t = i / (steps - 1)
+        x0 = rect.x + int(i * rect.w / steps)
+        x1 = rect.x + int((i + 1) * rect.w / steps)
+        pygame.draw.rect(surface, shade(style_color(t), 0.55), (x0, rect.y, x1 - x0, rect.h))
+    pygame.draw.rect(surface, BORDER, rect, 1, border_radius=3)
+    if previous is not None:
+        px = rect.x + int(min(max(previous, 0.0), 1.0) * rect.w)
+        pygame.draw.line(surface, MUTED, (px, rect.y - 2), (px, rect.bottom + 1), 2)
+    if style is not None:
+        x = rect.x + int(min(max(style, 0.0), 1.0) * rect.w)
+        pygame.draw.rect(surface, WHITE, (x - 3, rect.y - 3, 6, rect.h + 6), border_radius=2)

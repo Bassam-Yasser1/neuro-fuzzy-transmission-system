@@ -19,11 +19,11 @@ class TransmissionTests(unittest.TestCase):
         self.assertEqual(self.t.shift_count, 0)
 
     def test_ratios_match_spec(self):
-        self.assertEqual([self.t.gear_ratio(g) for g in (1, 2, 3, 4)], [2.8, 1.55, 1.0, 0.7])
+        self.assertEqual([self.t.gear_ratio(g) for g in (1, 2, 3, 4, 5)], [2.8, 1.8, 1.3, 0.95, 0.7])
         self.assertAlmostEqual(self.t.total_ratio(1), 2.8 * 4.0)
 
     def test_invalid_gear_numbers_raise(self):
-        for bad in (0, 5, -1, 2.5, "2", None, True):
+        for bad in (0, 6, -1, 2.5, "2", None, True):
             with self.subTest(bad):
                 with self.assertRaises(ValueError):
                     self.t.request_shift(bad)
