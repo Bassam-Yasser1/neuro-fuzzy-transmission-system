@@ -8,8 +8,11 @@ fine-tuned on two labels derived from what the driver actually did:
   as 0 while the brake is pressed, and ``demand[t] = 0`` if the brake is pressed at t.  A driver
   who stabs the pedal teaches the network that a small, fast-rising throttle means *high* demand;
   a driver who rolls on gently teaches it the opposite.
-* **Style index** - a centred rolling-window aggressiveness index built from the throttle rate,
-  throttle level, |acceleration| and brake level of *active* samples (moving or using a pedal).
+* **Style index** - a centred rolling-window aggressiveness index built from four habits of the
+  driver: how *fast* the foot presses the pedal, how *deep*, how hard the car accelerates / slows
+  down, and how hard the brake is used (see :func:`style_components`).  The foot speed is weighted by
+  pedal travel, so one quick stab counts as fast even though it lasts a single frame with a mouse.
+  Acceleration has the smallest weight because it also depends on the car's own mode.
   The raw index is mapped onto the style scale 0 (calm) .. 1 (aggressive) with a calibration that
   is fitted on the synthetic Calm / Normal / Aggressive episodes (see :func:`fit_style_calibration`)
   and stored in the base model, so real drivers and synthetic drivers share one scale.
@@ -25,7 +28,8 @@ import numpy as np
 
 THROTTLE, RATE, SPEED, ACCEL, BRAKE, GRADIENT = range(6)
 BRAKE_ON_PCT = 5.0
-STYLE_WEIGHTS = (0.30, 0.30, 0.25, 0.15)    # throttle rate, throttle level, |accel|, brake level
+STYLE_COMPONENTS = ("foot_speed", "pedal_depth", "acceleration", "braking")
+STYLE_WEIGHTS = (0.15, 0.50, 0.10, 0.25)    # same order
 
 
 def _window_sum(x: np.ndarray, half: int) -> np.ndarray:
@@ -55,16 +59,16 @@ def hindsight_demand(F: np.ndarray, dt: float, horizon_s: float = 1.0) -> np.nda
     return np.clip(demand, 0.0, 100.0)
 
 
-def style_index_raw(F: np.ndarray, dt: float, window_s: float = 10.0,
-                    min_active_fraction: float = 0.3) -> Tuple[np.ndarray, np.ndarray]:
-    """Raw (uncalibrated) rolling aggressiveness index and a validity mask.
+def style_components(F: np.ndarray, dt: float, window_s: float = 10.0,
+                     min_active_fraction: float = 0.3) -> Tuple[np.ndarray, np.ndarray]:
+    """(n, 4) rolling driver habits, each 0..1 in ``STYLE_COMPONENTS`` order, and a validity mask.
 
     A sample is valid if at least ``min_active_fraction`` of its window is active driving.
     """
     F = np.asarray(F, float)
     n = len(F)
     if n == 0:
-        return np.zeros(0), np.zeros(0, bool)
+        return np.zeros((0, 4)), np.zeros(0, bool)
     thr, rate, spd = F[:, THROTTLE], F[:, RATE], F[:, SPEED]
     acc, brk = F[:, ACCEL], F[:, BRAKE]
     active = (thr > 2.0) | (brk > 2.0) | (spd > 3.0)
@@ -76,14 +80,30 @@ def style_index_raw(F: np.ndarray, dt: float, window_s: float = 10.0,
     n_brk = _window_sum(on_brk.astype(float), half)
     n_all = _window_sum(np.ones(n), half)
     safe = lambda s, m: np.divide(s, m, out=np.zeros(n), where=m > 0)
-    rate_m = safe(_window_sum(np.clip(rate, 0, 100) / 100.0 * active, half), n_act)
+    press = np.clip(rate, 0, 100) / 100.0 * active
+    travel = _window_sum(press, half)
+    # cumulative-sum round-off can leave a tiny non-zero travel in windows without any press
+    rate_m = np.where(travel > 1e-6, safe(_window_sum(press ** 2, half), np.maximum(travel, 1e-6)), 0.0)
     thr_m = safe(_window_sum(thr / 100.0 * on_thr, half), n_thr)
     acc_m = safe(_window_sum(np.minimum(np.abs(acc) / 4.0, 1.0) * active, half), n_act)
     brk_m = safe(_window_sum(brk / 100.0 * on_brk, half), n_brk)
-    w = STYLE_WEIGHTS
-    raw = w[0] * rate_m * 4.0 + w[1] * thr_m + w[2] * acc_m + w[3] * brk_m   # rate mean is small: x4
     valid = n_act / n_all >= min_active_fraction
-    return raw, valid
+    return np.clip(np.column_stack([rate_m, thr_m, acc_m, brk_m]), 0.0, 1.0), valid
+
+
+def style_index_raw(F: np.ndarray, dt: float, window_s: float = 10.0,
+                    min_active_fraction: float = 0.3) -> Tuple[np.ndarray, np.ndarray]:
+    """Raw (uncalibrated) rolling aggressiveness index and a validity mask."""
+    parts, valid = style_components(F, dt, window_s, min_active_fraction)
+    return parts @ np.asarray(STYLE_WEIGHTS), valid
+
+
+def drive_habits(F: np.ndarray, dt: float) -> Optional[Dict[str, float]]:
+    """Mean of each habit (0..1) over a whole drive for the results screen; None without active driving."""
+    parts, valid = style_components(F, dt)
+    if not valid.any():
+        return None
+    return dict(zip(STYLE_COMPONENTS, (float(x) for x in parts[valid].mean(axis=0))))
 
 
 def fit_style_calibration(raw_by_class: Dict[str, np.ndarray]) -> Dict[str, list]:

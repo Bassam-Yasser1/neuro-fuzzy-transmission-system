@@ -69,7 +69,7 @@ simulation, the driver generator or `config/neural_network.json`. `generate_data
 
 ```
 config/       vehicle.json, fuzzy_controller.json, hybrid.json, neural_network.json, app_settings.json
-assets/       images/, audio/, fonts/ (engine recordings, see audio/CREDITS.md)
+assets/       images/, audio/, fonts/ (exhaust responses, see audio/exhaust/CREDITS.md)
 data/         generated/ (dataset, git-ignored .npz), models/ (trained base NN), profiles.json + profiles/<id>/ (driver
               profiles and their personal networks, git-ignored)
 src/          app/ ui/ simulation/ neural_network/ fuzzy/ hybrid/ audio/ evaluation/ utils/
@@ -87,9 +87,9 @@ missing or corrupt file falls back to defaults.
 
 | File | Holds |
 |---|---|
-| `vehicle.json` | Mass, wheel radius, ratios, shift timing, post-shift RPM limits (`min_post_shift_rpm`, `coast_downshift_max_rpm`), torque curve, brakes, pedal return rate, fuel model, physics/telemetry rates |
+| `vehicle.json` | Mass, wheel radius, ratios, shift timing, post-shift RPM limits (`min_post_shift_rpm`, `coast_downshift_max_rpm`), torque curve, brakes, pedal return rate, pedal response curve (`throttle_response_exponent`), fuel model, physics/telemetry rates |
 | `fuzzy_controller.json` | Membership functions, output terms, shift thresholds (+/-20), Eco/Normal/Sport score biases (+15 / 0 / -15) |
-| `hybrid.json` | Demand-estimator type (`heuristic` or `neural_network`), model path, heuristic pedal-rate gain, the six NN input features (fixed order) and clip ranges, safety layer (reversal lockout, history size), `style` (shift-score bias gain of the learned driving style, its smoothing time constant) |
+| `hybrid.json` | Demand-estimator type (`heuristic` or `neural_network`), model path, heuristic pedal-rate gain, the six NN input features (fixed order) and clip ranges, safety layer (reversal lockout, history size), `style` (shift-score bias gain of the learned driving style, its smoothing time constant, full-effect range), `mode_character` (pedal map, upshift RPM and gear-change time per mode) |
 | `neural_network.json` | Architecture, synthetic dataset size/split/seed, base training hyperparameters, per-profile fine-tuning (`personalization`: epochs, learning rate, L2 pull to the base model, label horizons, replay buffer size, minimum active driving) |
 | `app_settings.json` | `user`: volume, mute, fullscreen, speed unit. `app`: window size, session limits (default 5 min, range 1-30), default road/mode |
 
@@ -98,8 +98,8 @@ thresholds, feature order, ...) are asserted by the tests. The rule base lives i
 
 ### Added assumptions (not in the specification)
 
-Air density 1.225 kg/m3, Cd 0.30, frontal area 2.0 m2, Crr 0.012, brake force 9,000 N, torque
-curve peaking at 130 N·m near 3,500 RPM, 45 L tank (display only), minimum post-shift RPM 900,
+Air density 1.225 kg/m3, Cd 0.28, frontal area 2.0 m2, Crr 0.012, brake force 9,000 N, torque
+curve peaking at 217 N·m near 3,500 RPM, 45 L tank (display only), minimum post-shift RPM 900,
 standstill threshold 5 km/h, throttle-off downshift RPM limit 2,200 (gradual downshift while braking, see design
 decision 1), shift cooldown 1.2 s, shift duration 0.4 s, torque-converter stall
 2,200 RPM with lock-up at 15 km/h, full torque cut during shifts, Eco/Sport score bias of +/-15 (tuned in A.5, see below),
@@ -114,7 +114,8 @@ Code lives in `src/simulation/` and runs headless (no Pygame needed).
   generated, smooth blends between segments, always level for the first 300 m, range +/-10 deg).
   `ConstantGradientRoad` is provided for tests and evaluation scenarios.
 * `engine.py` - ignition OFF -> STARTING -> RUNNING; torque lookup with linear interpolation;
-  throttle scales torque linearly; **no negative torque** (no engine braking); rev limiter at
+  throttle scales torque linearly (the vehicle applies the progressive pedal map
+  `throttle = pedal ** throttle_response_exponent` first); **no negative torque** (no engine braking); rev limiter at
   the maximum safe RPM.
   * Engine load % = 100 x engine torque / peak torque (depends on throttle *and* RPM).
   * Fuel flow (L/h) = idle flow + friction x (RPM - idle)/1000 + L-per-kWh x engine power (kW).
@@ -293,12 +294,32 @@ and Eco shifts erratically early. **+/-15** was chosen: clear spread at light/me
 margin below the unstable region. `tests/test_evaluation.py::ModeCalibrationTests` guards the ordering, the
 minimum spread and "Sport still upshifts at every throttle level".
 
-**Remaining limitation:** at 40 % throttle and above the modes differ by only about 3 km/h (1st -> 2nd) because
-the upshift there is triggered by the steep "RPM high" membership (4,000 -> 4,800 RPM), which a score offset
-cannot move much. Widening that spread would need membership-function changes (not done; the specification's
-starting memberships were kept).
+The table above was measured before the stronger engine and the mode characters below; it only documents how
++/-15 was chosen.
+
+### Mode character: what makes the modes feel different
+
+A score bias alone moves the shift points by only a few km/h, so every mode also has a *character*
+(`config/hybrid.json -> mode_character`, factors relative to `vehicle.json`; Normal is 1.0 everywhere):
+
+| | Eco | Normal | Sport |
+|---|---|---|---|
+| Pedal map (`throttle_exponent_factor`): 40 % pedal opens the engine | 48 % | 58 % | 72 % |
+| Upshift at half pedal (`rpm_scale` + bias) | ~3,000 rpm | ~4,150 rpm | ~5,100 rpm |
+| Gear change time (`shift_duration_factor`) | 0.50 s | 0.40 s | 0.20 s |
+| 0-50 km/h at a constant 40 % pedal, level road | 8.8 s | 5.6 s | 3.7 s |
+| 0-100 km/h at a constant 40 % pedal, level road | 33.9 s | 17.7 s | 11.2 s |
+
+`rpm_scale` multiplies the RPM the fuzzy rules see; the specification's membership functions are unchanged. While
+braking the rules see the real RPM, so the gradual downshift is the same in every mode. Eco gives up its early
+shifting as the demand goes from 60 to 90 % or the climb from 2 to 5 degrees; otherwise it would not kick down at full
+pedal. Full pedal is full
+power in every mode. The setup screen shows these numbers for the selected mode, the tachometer has a marker at the
+current upshift RPM, and the throttle row shows pedal and resulting engine throttle.
 
 ### Findings from the A.5 scenarios (heuristic estimator, development only)
+
+Recorded before the stronger engine and the mode characters; the committed `heuristic_dev*` runs have not been regenerated.
 
 These are observations from the real runs in `outputs/evaluation/heuristic_dev/`; re-check them after the NN
 is swapped in.
@@ -355,17 +376,26 @@ available, pygame's bundled font otherwise).
   time, engine state pill, PAUSED badge, IGNITION and red END SESSION buttons, and the two independent pedal sliders
   (drag right; spring return at 250 %/s on release; brake above 5 % cuts engine torque in the vehicle model).
 * `ui/graphs.py` - Speed / RPM / Gear vs time rendered with matplotlib (Agg) into Pygame surfaces for the results screen.
+* `audio/engine_v8.py` - `V8Engine` (the default sound): simulated V8. Each of 8 cylinders releases its own exhaust
+  pulse (cross-plane firing order, every combustion slightly different), convolved with real exhaust impulse responses
+  from `assets/audio/exhaust/` (open on throttle, muffled off throttle). Adds intake roar, turbo whistle, blow-off
+  valve, ignition cut + bang + driveline thump on shifts, overrun crackle, gear whine, rev limiter, road/wind noise.
+* `audio/render_process.py` - `V8Process`: renders the V8 in a separate process, because the game loop's use of the
+  interpreter lock made in-process rendering drop out; falls back to in-process rendering if the child fails.
 * `audio/engine_samples.py` - `SampleEngine`: racing-game style playback of real recordings placed in `assets/audio/`
   (`on_<rpm>.wav|ogg` on-load loops, optional `off_<rpm>.wav|ogg` off-load loops). Each loop is resampled
   continuously by RPM / recorded RPM, neighbouring loops are equal-power cross-faded, on/off banks are blended by
   throttle and load, loop seams are cross-faded automatically.
-* `audio/engine_synth.py` - `EngineSynth` (used when no recordings are present): real-time procedural sport turbo-4.
+* `audio/engine_synth.py` - `EngineSynth` (fallback if the exhaust responses are missing; also the starter motor): procedural turbo-4.
   A crank-angle accumulator fires one exhaust-pulse grain per 180 deg (pitch = RPM/30 Hz, gliding continuously);
   pulse strength, brightness and exhaust saturation follow throttle and load; turbo spool whistle, blow-off valve on
   lift, overrun crackles, intake roar, valve noise, tyre/wind noise, starter, start flare, idle hunting, rev limiter,
   shift torque dip and spin-down after switch-off.
-* `audio/engine_audio.py` - `AudioManager`: picks recordings or the synth, streams it to the mixer from a background
-  thread (~46 ms blocks, gapless queueing), global volume/mute, pause/unpause. If the mixer cannot be opened the app
+* `audio/brake_synth.py` - `BrakeSynth`: tyre sound of hard braking, mixed on top of the engine sound. Starts above 55 %
+  brake, full at 95 %, and fades out between 35 and 6 km/h: rubber scrub noise, a quiet unsteady squeal and ABS pulsing, with
+  a short bite when the pedal is stabbed. Normal braking stays silent. `LEVEL` in that file sets its loudness.
+* `audio/engine_audio.py` - `AudioManager`: picks recordings (if any), the V8 or the fallback synth, streams it to the mixer from a background
+  thread (~70 ms blocks, gapless queueing), global volume/mute, pause/unpause. If the mixer cannot be opened the app
   runs silently.
 
 Controls: mouse for the pedals and buttons; **I** ignition on, **O** ignition off, **Esc** pause/resume (pause menu:
@@ -422,8 +452,11 @@ shows this drive's style score, measured after the drive). (The controller can s
 demo uses that, the game does not.) In Adaptive the profile's network chooses between Eco / Normal / Sport itself:
 
 * The fuzzy controller runs its neutral (Normal) calibration and the whole mode bias comes from the smoothed style,
-  interpolated through the calibrated mode biases: style 0 -> Eco (+15), 0.5 -> Normal (0), 1 -> Sport (-15). The
+  interpolated through the calibrated mode biases: style <= 0.15 -> Eco (+15), 0.5 -> Normal (0), >= 0.85 -> Sport (-15). The
   car therefore never leaves the envelope the three modes were tuned and safety-tested for.
+* The same position also blends the whole mode character (pedal map, upshift RPM, gear-change time), so two drivers
+  with the same pedal input get visibly different cars. The full Eco / Sport character is reached at style 0.15 /
+  0.85 (`style.full_effect`).
 * The mode shown to the driver is the band the style is in (`hybrid.json -> style.auto_mode_thresholds`,
   0.35 / 0.65: below 35 Eco, below 65 Normal, otherwise Sport), with a hysteresis of 0.03 so the badge does not
   flicker on a boundary. The **style score** shown everywhere is `round(style * 100)`.
@@ -446,7 +479,7 @@ normal 0.35 s / 80 %/s, aggressive 0.12 s / 220 %/s). Labels: `demand = D` (0 wh
 recorded at 10 Hz (540,000 samples).
 
 `train_nn.py` trains the network and fits the **style calibration**: the median of a rolling aggressiveness index
-(throttle rate, throttle level, |acceleration|, brake level over a 10 s window) for each synthetic class is mapped to
+(pedal speed, pedal depth, |acceleration|, brake force over a 10 s window) for each synthetic class is mapped to
 0 / 0.5 / 1. This is how a real driver's style is put on the same scale later. `evaluate_nn.py` reports the test-split
 metrics against the heuristic and against "demand = throttle", plus the per-profile demo below.
 
@@ -454,30 +487,41 @@ Results (`outputs/neural_network/`; test split = 135 unseen episodes, 81,000 sam
 
 | | MAE | RMSE | R^2 |
 |---|---|---|---|
-| NN demand | **1.88 %** | **2.79 %** | **0.990** |
-| Heuristic placeholder | 2.51 % | 4.92 % | 0.969 |
-| "demand = throttle" | 2.84 % | 5.78 % | 0.958 |
-| NN style (per sample) | 0.146 | 0.210 | 0.736 |
+| NN demand | **1.99 %** | **3.15 %** | **0.989** |
+| Heuristic placeholder | 3.16 % | 5.99 % | 0.959 |
+| "demand = throttle" | 3.44 % | 6.67 % | 0.949 |
+| NN style (per sample) | 0.158 | 0.222 | 0.705 |
 
-Averaged over an episode, the style output puts 97.8 % of the test episodes in the right driver class (mean
-0.14 / 0.51 / 0.86 for Calm / Normal / Aggressive). Training: batch 128, SGD + momentum 0.9, learning rate 0.01,
-early stopping at epoch 151 (about 15 min on the development laptop). Batch 128 instead of the specification's 32
+Averaged over an episode, the style output puts 96.3 % of the test episodes in the right driver class (mean
+0.16 / 0.48 / 0.86 for Calm / Normal / Aggressive). Training: batch 128, SGD + momentum 0.9, learning rate 0.01,
+best epoch 95 (about 7 min on the development laptop). Batch 128 instead of the specification's 32
 because small NumPy operations are slow there; all values are in `config/neural_network.json`. Plots:
 `loss_curve.png`, `test_predictions.png`, `test_episodes.png`.
 
 **Per-profile demo** (`evaluate_nn.py`): two new profiles are fine-tuned exactly as in the game, one on five
-Calm test drives, one on five Aggressive test drives. Their learned styles move to 0.10 and 0.95. Then both drive
-the same scripted scenarios (Normal mode, identical pedal inputs):
+Calm test drives, one on five Aggressive test drives. Their learned styles move to 0.14 and 0.89. Then both drive
+the same scripted scenarios in Adaptive mode with identical pedal inputs:
 
 | Scenario | Calm driver's car | Aggressive driver's car |
 |---|---|---|
-| Gentle acceleration - mean upshift RPM | 1,907 | 2,205 |
-| Steady cruise - average RPM | 1,534 (upshifts to cruise gear) | 2,194 (holds the lower gear) |
-| Uphill climb - mean upshift RPM | 4,099 | 4,267 |
-| Aggressive acceleration - mean upshift RPM | 4,257 | 4,285 (already near the limit for both) |
+| Gentle acceleration - mean upshift RPM | 1,383 | 4,744 |
+| Steady cruise - average RPM | 1,540 (upshifts to cruise gear) | 2,093 (holds the lower gear) |
+| Uphill climb - mean upshift RPM | 4,731 | 5,584 |
+| Aggressive acceleration - mean upshift RPM | 5,098 | 5,096 (the calm car turns sporty too: the style updates live) |
 
-The style effect is deliberately smaller than the difference between Eco and Sport (gain 12 vs mode bias 15),
-so the selected mode stays the main calibration and the driver's habits fine-tune it.
+### What the style score measures
+
+Four habits over a rolling 10 s window (`labels.py -> style_components`), shown as bars on the results screen:
+
+| Habit | Weight | Calm | Aggressive |
+|---|---|---|---|
+| Pedal depth | 50 % | light pedal | pedal near the floor |
+| Braking force | 25 % | light, early braking | hard, late braking |
+| Pedal speed | 15 % | rolls onto the pedal | stabs it |
+| Acceleration | 10 % | gentle speed changes | strong speed changes |
+
+Pedal speed is weighted by pedal travel, so a one-frame mouse click counts as a fast press. Acceleration has the
+smallest weight because it also depends on the car's mode: the same driver scores nearly the same in every mode.
 
 ### Per-profile learning (each driver gets their own car)
 
@@ -497,6 +541,8 @@ so the selected mode stays the main calibration and the driver's habits fine-tun
      0-100 score with its automatic mode ("Sport 72") on the Profiles and Pre-Drive Setup screens and on the
      results screen ("This drive: ...", "<name>'s car: before -> after"), and it is the starting style (and so the
      starting mode) of the profile's next drive.
+* If the base network is retrained, every profile's network is rebuilt on it from its stored drives at the next
+  start (`base_id` in the model file); the number of learned drives does not change.
 * Drives with less than 30 s of active driving are not learned from. Deleting a profile deletes its network.
 * Without a trained base model (or with `personalization.enabled = false`) nothing is learned.
 
@@ -522,12 +568,10 @@ so the selected mode stays the main calibration and the driver's habits fine-tun
    NN evaluation still run the fixed modes with the trained network.
 4. **Training-data gearbox.** The offline data generator drives the real vehicle with the hybrid controller
    using the heuristic estimator (it cannot use the NN before the NN exists). It is not a game mode.
-5. **Audio.** The engine sound uses real recordings: 21 loops in `assets/audio/` cut from a CC BY 3.0
-   engine-bay recording of a Honda S2000 (F20C) on Wikimedia Commons, see `assets/audio/CREDITS.md` for the
-   attribution and what was changed. The recording's engine speed is mapped 1.5 : 1 onto the simulator's RPM
-   (9,000 recorded = 6,000 simulated). Replace or add `on_<rpm>.wav` / `off_<rpm>.wav` files to change the car;
-   with no recordings the real-time synthesiser is used. Use recordings you have the rights to, not audio
-   ripped from commercial games.
+5. **Audio.** The engine sound is a real-time simulated V8 played through exhaust impulse responses from engine-sim
+   (MIT, see `assets/audio/exhaust/CREDITS.md`). The earlier Honda S2000 loops (CC BY 3.0) are kept in
+   `assets/audio/recordings_s2000/`, unused; copy `on_<rpm>.wav` / `off_<rpm>.wav` files into `assets/audio/` to use
+   recordings instead of the V8. Use recordings you have the rights to, not audio ripped from commercial games.
 6. **Tests** use `unittest` classes (pytest-compatible).
 7. **Adaptive driving mode (team decision).** In addition to the specification's Eco / Normal / Sport the driver
    can choose a 4th mode, Adaptive, in which the profile's network picks the mode from the learned driving style

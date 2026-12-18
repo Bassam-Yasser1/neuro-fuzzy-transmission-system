@@ -3,9 +3,9 @@ __pycache__/
 .venv/
 .pytest_cache/
 
-# driver profiles (per-machine user data)
-data/profiles.json
-data/profiles/
+# driver profiles: the three trained demo profiles (aggressive, normal, calm) are committed;
+# local backups are not
+data/profiles/_backup*/
 
 # generated dataset (re-create with scripts/generate_dataset.py; the trained model in data/models/ is kept)
 data/generated/*.npz

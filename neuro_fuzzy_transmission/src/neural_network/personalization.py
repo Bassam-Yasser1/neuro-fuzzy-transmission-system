@@ -16,6 +16,7 @@ responsive; the main thread polls for finished jobs and updates the profile stor
 """
 from __future__ import annotations
 
+import hashlib
 import shutil
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -26,7 +27,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from src.neural_network.labels import driving_labels
+from src.neural_network.labels import calibrate_style, driving_labels, style_index_raw
 from src.neural_network.model import NeuralNetwork
 from src.neural_network.trainer import TrainConfig, to_unit_targets, train
 from src.utils import paths
@@ -45,21 +46,37 @@ def profile_dir(profile_id: str, root: Optional[Path] = None) -> Path:
     return Path(root or paths.PROFILE_MODELS_DIR) / profile_id
 
 
+def base_id(base: NeuralNetwork) -> str:
+    """Fingerprint of a base network.  A profile model is only valid on top of the base it came from:
+    after retraining, its weights, input scaling and style scale no longer match."""
+    h = hashlib.sha256()
+    for a in (*base.get_params(), base.x_mean, base.x_std):
+        h.update(np.ascontiguousarray(a, dtype=float).tobytes())
+    h.update(repr(base.metadata.get("style_calibration")).encode())
+    return h.hexdigest()[:16]
+
+
 def load_profile_model(profile_id: str, base: Optional[NeuralNetwork], root: Optional[Path] = None) -> Optional[NeuralNetwork]:
     """The profile's personalised model, or a fresh copy of the base model (None without either)."""
     path = profile_dir(profile_id, root) / MODEL_FILE
     if path.exists():
         try:
             m = NeuralNetwork.load(path)
-            if base is None or m.layer_sizes == base.layer_sizes:
+            if base is None or (m.layer_sizes == base.layer_sizes and m.metadata.get("base_id") == base_id(base)):
                 return m
-            log.warning("Profile model %s does not match the base architecture; starting from the base model.", path)
+            log.info("Profile model %s was built on another base network; starting from the current one.", path)
+            fresh = base.copy()
+            fresh.metadata = {**base.metadata, "profile_id": profile_id, "base_id": base_id(base), "outdated": True,
+                              "learned_style": m.metadata.get("learned_style"),
+                              "trained_sessions": m.metadata.get("trained_sessions", 0)}
+            return fresh
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.warning("Ignoring unreadable profile model %s (%s).", path, exc)
     if base is None:
         return None
     m = base.copy()
-    m.metadata = {**base.metadata, "profile_id": profile_id, "learned_style": None, "trained_sessions": 0}
+    m.metadata = {**base.metadata, "profile_id": profile_id, "base_id": base_id(base), "learned_style": None,
+                  "trained_sessions": 0}
     return m
 
 
@@ -122,21 +139,45 @@ def _load_replay(path: Path) -> Dict[str, np.ndarray]:
     return {"X": np.zeros((0, 6)), "demand": np.zeros(0), "style": np.zeros(0), "session": np.zeros(0, int)}
 
 
-def fine_tune_profile(profile_id: str, base: NeuralNetwork, samples: SessionSamples, cfg: NNPersonalization,
-                      root: Optional[Path] = None, seed: int = 0) -> LearningResult:
-    """Append ``samples`` to the profile's replay buffer, fine-tune and save.  Thread-safe per profile
+def _relabel_style(replay: Dict[str, np.ndarray], calibration: Dict, cfg: NNPersonalization) -> None:
+    """Recompute the stored style labels with the current index and calibration (replay is 20 Hz)."""
+    dt = cfg.sample_every_n_steps / 60.0
+    style = replay["style"].astype(float)
+    for s in np.unique(replay["session"]):
+        m = replay["session"] == s
+        raw, valid = style_index_raw(replay["X"][m], dt, cfg.style_window_s)
+        style[m] = np.where(valid, calibrate_style(raw, calibration), style[m])
+    replay["style"] = style
+
+
+def needs_rebase(profile_id: str, base: NeuralNetwork, root: Optional[Path] = None) -> bool:
+    """True if the profile has a model that was built on a different base network."""
+    if not (profile_dir(profile_id, root) / MODEL_FILE).exists():
+        return False
+    return bool(load_profile_model(profile_id, base, root).metadata.get("outdated"))
+
+
+def fine_tune_profile(profile_id: str, base: NeuralNetwork, samples: Optional[SessionSamples],
+                      cfg: NNPersonalization, root: Optional[Path] = None, seed: int = 0) -> LearningResult:
+    """Append ``samples`` to the profile's replay buffer, fine-tune and save.  ``samples=None`` only
+    rebuilds the profile on a new base network from its stored drives.  Thread-safe per profile
     as long as one profile is not trained twice concurrently (the worker serialises jobs)."""
     pdir = profile_dir(profile_id, root)
     model = load_profile_model(profile_id, base, root)
-    sessions = int(model.metadata.get("trained_sessions", 0) or 0) + 1
+    sessions = int(model.metadata.get("trained_sessions", 0) or 0) + (samples is not None)
 
     replay = _load_replay(pdir / REPLAY_FILE)
-    replay = {
-        "X": np.concatenate([replay["X"], samples.X]),
-        "demand": np.concatenate([replay["demand"], samples.demand]),
-        "style": np.concatenate([replay["style"], samples.style]),
-        "session": np.concatenate([replay["session"], np.full(len(samples.X), sessions)]),
-    }
+    if model.metadata.pop("outdated", False) and len(replay["X"]):
+        _relabel_style(replay, base.metadata["style_calibration"], cfg)
+    if samples is None and not len(replay["X"]):
+        return LearningResult(profile_id, False, message="no stored drives to rebuild from")
+    if samples is not None:
+        replay = {
+            "X": np.concatenate([replay["X"], samples.X]),
+            "demand": np.concatenate([replay["demand"], samples.demand]),
+            "style": np.concatenate([replay["style"], samples.style]),
+            "session": np.concatenate([replay["session"], np.full(len(samples.X), sessions)]),
+        }
     keep = replay["session"] > sessions - cfg.replay_max_sessions
     if keep.sum() > cfg.replay_max_samples:                     # drop the oldest samples
         idx = np.flatnonzero(keep)[-cfg.replay_max_samples:]
@@ -164,7 +205,8 @@ def fine_tune_profile(profile_id: str, base: NeuralNetwork, samples: SessionSamp
     tmp = pdir / ("replay.tmp.npz")
     np.savez_compressed(tmp, **replay)
     tmp.replace(pdir / REPLAY_FILE)
-    return LearningResult(profile_id, True, learned_style, sessions, int(len(X)), float(np.mean(samples.style)),
+    return LearningResult(profile_id, True, learned_style, sessions, int(len(X)),
+                          None if samples is None else float(np.mean(samples.style)),
                           loss_before, loss_after, "trained", model.metadata["last_trained"])
 
 
@@ -201,6 +243,15 @@ class LearningWorker:
                 return LearningResult(profile_id, False, message="not enough active driving to learn from")
             return fine_tune_profile(profile_id, self.base, samples, self.cfg, self.root)
 
+        return self._queue(profile_id, job)
+
+    def submit_rebase(self, profile_id: str) -> Optional[Future]:
+        """Queue a rebuild of a profile whose model came from an older base network (None: not needed)."""
+        if not self.available or not needs_rebase(profile_id, self.base, self.root):
+            return None
+        return self._queue(profile_id, lambda: fine_tune_profile(profile_id, self.base, None, self.cfg, self.root))
+
+    def _queue(self, profile_id: str, job) -> Future:
         fut = self._pool.submit(job)
         fut.profile_id = profile_id
         with self._lock:

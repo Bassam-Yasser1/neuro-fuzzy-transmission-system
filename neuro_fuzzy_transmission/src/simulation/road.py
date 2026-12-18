@@ -32,19 +32,21 @@ class RoadProfileSpec:
 
 
 ROAD_SPECS = {
-    # Mostly level, short segments, optional mild slopes.
+    # Short segments that keep switching between mild uphill, level and downhill.
     "city": RoadProfileSpec(
-        length_range_m=(150.0, 500.0),
-        gradient_kinds=(("level", 0.70, (0.0, 0.0)), ("any", 0.30, (0.5, 3.0))),
+        length_range_m=(120.0, 300.0),
+        gradient_kinds=(("up", 0.35, (1.0, 4.0)), ("down", 0.35, (1.0, 4.0)), ("level", 0.30, (0.0, 0.3))),
+        avoid_repeating_kind=True,
     ),
-    # Long level cruising sections, occasional gentle slopes.
+    # Longer, gentler sections, but still alternating uphill / level / downhill.
     "highway": RoadProfileSpec(
-        length_range_m=(1000.0, 4000.0),
-        gradient_kinds=(("level", 0.80, (0.0, 0.0)), ("any", 0.20, (0.3, 2.0))),
+        length_range_m=(300.0, 800.0),
+        gradient_kinds=(("up", 0.35, (1.0, 3.0)), ("down", 0.35, (1.0, 3.0)), ("level", 0.30, (0.0, 0.3))),
+        avoid_repeating_kind=True,
     ),
-    # Alternating uphill / level / downhill with steep sections.
+    # Frequent alternation of steep uphill / level / downhill sections.
     "mountain": RoadProfileSpec(
-        length_range_m=(250.0, 900.0),
+        length_range_m=(150.0, 450.0),
         gradient_kinds=(("up", 0.40, (3.0, 9.0)), ("down", 0.35, (3.0, 9.0)), ("level", 0.25, (0.0, 0.5))),
         avoid_repeating_kind=True,
     ),

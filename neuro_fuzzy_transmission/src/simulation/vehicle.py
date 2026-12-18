@@ -103,6 +103,7 @@ class Vehicle:
         self._accel = 0.0
         self.engine.reset(running=engine_running)
         self.transmission.reset(gear)
+        self.throttle_exponent = self.cfg.controls.throttle_response_exponent
         self._state = self._idle_snapshot()
         return self._state
 
@@ -132,6 +133,17 @@ class Vehicle:
 
     def request_shift(self, target_gear: int, bypass_cooldown: bool = False) -> bool:
         return self.transmission.request_shift(target_gear, bypass_cooldown)
+
+    def set_character(self, throttle_exponent_factor: float = 1.0, shift_duration_factor: float = 1.0) -> None:
+        """Scale the pedal map and the shift duration of ``vehicle.json`` (driving-mode character).
+
+        A shift already in progress keeps the duration it started with."""
+        self.throttle_exponent = self.cfg.controls.throttle_response_exponent * throttle_exponent_factor
+        self.transmission.shift_duration_s = self.cfg.transmission.shift_duration_s * shift_duration_factor
+
+    def engine_throttle_pct(self, pedal_pct: float) -> float:
+        """Engine throttle opening (0..100 %) the current pedal map gives for a pedal position."""
+        return 100.0 * _clamp(pedal_pct / 100.0, 0.0, 1.0) ** self.throttle_exponent
 
     # ------------------------------------------------------------------ helpers for controllers
     def projected_engine_rpm(self, gear: int) -> float:
@@ -175,7 +187,8 @@ class Vehicle:
         # 2) effective throttle: needs a running engine; brake above the threshold cuts torque
         torque_allowed = self.engine.is_running and brake <= brk.torque_cut_brake_percent
         throttle_eff = throttle_req if torque_allowed else 0.0
-        fraction = throttle_eff / 100.0
+        # progressive accelerator map (pedal sensitivity); 100 % pedal is still 100 % throttle
+        fraction = self.engine_throttle_pct(throttle_eff) / 100.0
 
         # 3) engine RPM, torque and load
         rpm = self._engine_rpm(fraction)

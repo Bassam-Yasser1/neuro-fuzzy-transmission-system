@@ -223,9 +223,16 @@ class BrakeParams:
 @dataclass(frozen=True)
 class ControlsParams:
     pedal_return_rate_percent_per_s: float
+    # Accelerator response curve: engine throttle = pedal ** exponent (pedal as 0..1).
+    # 1.0 = linear; < 1.0 = more sensitive (e.g. 0.6 -> 25 % pedal gives ~44 % throttle).
+    throttle_response_exponent: float
 
     def __post_init__(self) -> None:
         _positive(self.pedal_return_rate_percent_per_s, "pedal_return_rate_percent_per_s")
+        _check(
+            _is_number(self.throttle_response_exponent) and 0.2 <= self.throttle_response_exponent <= 3.0,
+            "throttle_response_exponent must be within 0.2..3.0 (1.0 = linear pedal)",
+        )
 
 
 @dataclass(frozen=True)
@@ -457,6 +464,7 @@ class StyleParams:
     ema_time_constant_s: float    # smoothing of the per-step style output
     auto_mode_thresholds: tuple = (0.35, 0.65)   # auto mode: style < lo -> Eco, < hi -> Normal, else Sport
     auto_mode_hysteresis: float = 0.03           # style must cross a threshold by this much to switch
+    full_effect: tuple = (0.0, 1.0)              # Adaptive: style <= lo is fully Eco, >= hi is fully Sport
 
     def __post_init__(self) -> None:
         _check(_is_number(self.score_bias_gain) and 0 <= self.score_bias_gain <= 50,
@@ -467,6 +475,31 @@ class StyleParams:
                and 0 < th[0] < 0.5 < th[1] < 1, "style.auto_mode_thresholds must be [lo, hi] with 0 < lo < 0.5 < hi < 1")
         _check(_is_number(self.auto_mode_hysteresis) and 0 <= self.auto_mode_hysteresis < 0.1,
                "style.auto_mode_hysteresis must be within 0..0.1")
+        fe = self.full_effect
+        _check(isinstance(fe, tuple) and len(fe) == 2 and all(_is_number(t) for t in fe)
+               and 0 <= fe[0] < 0.5 < fe[1] <= 1, "style.full_effect must be [lo, hi] with 0 <= lo < 0.5 < hi <= 1")
+
+
+@dataclass(frozen=True)
+class ModeCharacter:
+    """How the whole car responds in a driving mode, relative to ``vehicle.json`` (Normal = all 1.0)."""
+
+    throttle_exponent_factor: float   # pedal map: > 1 softer pedal, < 1 sharper pedal
+    rpm_scale: float                  # RPM seen by the fuzzy rules / real RPM: > 1 shifts up earlier, < 1 later
+    shift_duration_factor: float      # > 1 slower, smoother gear changes; < 1 quicker ones
+
+    def __post_init__(self) -> None:
+        for f in fields(self):
+            v = getattr(self, f.name)
+            _check(_is_number(v) and 0.25 <= v <= 3.0, f"mode_character.{f.name} must be within 0.25..3.0, got {v!r}")
+
+    def blend(self, other: "ModeCharacter", t: float) -> "ModeCharacter":
+        """Linear interpolation: t = 0 -> self, t = 1 -> other."""
+        return ModeCharacter(*(getattr(self, f.name) + (getattr(other, f.name) - getattr(self, f.name)) * t
+                               for f in fields(self)))
+
+
+NEUTRAL_CHARACTER = ModeCharacter(1.0, 1.0, 1.0)
 
 
 @dataclass(frozen=True)
@@ -478,6 +511,8 @@ class HybridConfig:
     reversal_lockout_s: float
     history_size: int
     style: StyleParams = StyleParams(12.0, 8.0)
+    mode_character: Mapping[str, ModeCharacter] = field(
+        default_factory=lambda: {m: NEUTRAL_CHARACTER for m in DRIVING_MODES})
 
     def __post_init__(self) -> None:
         _check(_is_number(self.heuristic_rate_gain) and 0 <= self.heuristic_rate_gain <= 1,
@@ -503,8 +538,8 @@ class HybridConfig:
 
 
 def parse_hybrid_config(raw: Mapping[str, Any]) -> HybridConfig:
-    _check(set(raw) == {"estimator", "features", "safety", "style"},
-           "hybrid config needs exactly 'estimator', 'features', 'safety' and 'style'")
+    _check(set(raw) == {"estimator", "features", "safety", "style", "mode_character"},
+           "hybrid config needs exactly 'estimator', 'features', 'safety', 'style' and 'mode_character'")
     est = raw["estimator"]
     _check(isinstance(est, Mapping) and set(est) == {"type", "model_path", "heuristic_rate_gain"},
            "[estimator] must have exactly 'type', 'model_path' and 'heuristic_rate_gain'")
@@ -519,9 +554,13 @@ def parse_hybrid_config(raw: Mapping[str, Any]) -> HybridConfig:
         clip = item["clip"]
         _check(isinstance(clip, (list, tuple)) and len(clip) == 2, f"{item['name']}: clip must be [lower, upper]")
         features.append(FeatureSpec(item["name"], item["unit"], clip[0], clip[1]))
-    style = _build(StyleParams, raw["style"], "style", tuple_fields=("auto_mode_thresholds",))
+    style = _build(StyleParams, raw["style"], "style", tuple_fields=("auto_mode_thresholds", "full_effect"))
+    chars = raw["mode_character"]
+    _check(isinstance(chars, Mapping) and set(chars) == set(DRIVING_MODES),
+           f"mode_character must be exactly {DRIVING_MODES}")
+    characters = {m: _build(ModeCharacter, chars[m], f"mode_character.{m}") for m in DRIVING_MODES}
     return HybridConfig(est["type"], est["model_path"], tuple(features), est["heuristic_rate_gain"],
-                        safety["reversal_lockout_s"], safety["history_size"], style)
+                        safety["reversal_lockout_s"], safety["history_size"], style, characters)
 
 
 def load_hybrid_config(path: Optional[os.PathLike] = None) -> HybridConfig:

@@ -292,6 +292,14 @@ class ControllerTests(unittest.TestCase):
             v.step(0, 0)                 # complete the start sequence
         return v, HybridController(VCFG, HCFG, mode=mode, **kw)
 
+    def test_rules_see_the_real_rpm_while_braking(self):
+        for mode in ("eco", "normal", "sport"):              # the braking downshift is the same in every mode
+            fz = StubFuzzy()
+            v, _ = self.fresh()
+            hc = HybridController(VCFG, HCFG, fuzzy=fz, estimator=ConstantEstimator(0.0), mode=mode)
+            hc.control(v, 0.0, 50.0)
+            self.assertEqual(fz.calls[-1]["engine_rpm"], v.state.engine_rpm)
+
     def test_estimator_output_is_the_fuzzy_demand_input(self):
         est, fz = ConstantEstimator(73.0), StubFuzzy()
         v, _ = self.fresh()
@@ -327,8 +335,12 @@ class ControllerTests(unittest.TestCase):
             out = hc.control(v, 10, 0)
             self.assertEqual(out.mode, mode)
             scores[mode] = out
-        raws = {m: o.fuzzy.raw_score for m, o in scores.items()}
-        self.assertEqual(len(set(raws.values())), 1)
+        # Same rules and inputs in every mode; only the RPM the rules see is scaled by the mode character.
+        rpms = {m: o.fuzzy.inputs["engine_rpm"] / HCFG.mode_character[m].rpm_scale for m, o in scores.items()}
+        for m, o in scores.items():
+            self.assertAlmostEqual(rpms[m], rpms["normal"])
+            self.assertEqual({k: x for k, x in o.fuzzy.inputs.items() if k != "engine_rpm"},
+                             {k: x for k, x in scores["normal"].fuzzy.inputs.items() if k != "engine_rpm"})
         self.assertGreater(scores["eco"].score, scores["sport"].score)
 
     def test_engine_off_makes_no_shift_decisions(self):
@@ -347,7 +359,7 @@ class ControllerTests(unittest.TestCase):
         gears = set()
         drive(hc, v, 40, 45.0, tick=lambda o, s: gears.add(s.gear))
         self.assertGreaterEqual(max(gears), 3)
-        self.assertTrue(gears <= {1, 2, 3, 4})
+        self.assertTrue(gears <= {1, 2, 3, 4, 5})
         self.assertLessEqual(v.state.engine_rpm, VCFG.engine.max_safe_rpm + 1)
 
     def test_steady_cruise_does_not_hunt(self):

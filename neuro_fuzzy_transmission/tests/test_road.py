@@ -51,11 +51,18 @@ class RoadTests(unittest.TestCase):
             g = [road.gradient_deg_at(float(d)) for d in range(0, 20000)]
             self.assertLess(max(abs(a - b) for a, b in zip(g, g[1:])), 0.5, name)
 
-    def test_city_and_highway_are_mostly_level(self):
-        for name in ("city", "highway"):
-            g = sample(Road(name, 2), upto_m=60000.0)
-            level = sum(1 for x in g if abs(x) < 0.5) / len(g)
-            self.assertGreater(level, 0.55, name)
+    def test_every_road_keeps_switching_between_up_level_and_down(self):
+        for name in ("city", "highway", "mountain"):
+            road = Road(name, 2)
+            kinds = []
+            for d in range(0, 10000, 5):
+                g = road.gradient_deg_at(float(d))
+                k = "up" if g > 0.5 else "down" if g < -0.5 else "level"
+                if not kinds or kinds[-1] != k:
+                    kinds.append(k)
+            self.assertIn("up", kinds, name)
+            self.assertIn("down", kinds, name)
+            self.assertGreater(len(kinds), 12, name)               # many changes within 10 km
 
     def test_mountain_has_uphill_and_downhill_sections(self):
         g = sample(Road("mountain", 2))

@@ -12,7 +12,9 @@ import pygame
 
 from src.app.profiles import MAX_NAME_LENGTH, MAX_PROFILES, ProfileError
 from src.app.session import DrivingSession, SessionSetup
-from src.hybrid.controller import style_score
+from src.fuzzy.inference import FuzzyController
+from src.hybrid.controller import car_character, shift_up_rpm, style_score
+from src.neural_network.labels import calibrate_style, drive_habits, style_index_raw
 from src.simulation.road import Road
 from src.ui import theme as T
 from src.ui.graphs import render_session_graphs
@@ -27,11 +29,14 @@ ROAD_INFO = {
     "mountain": "Alternating uphill, level and downhill sections up to +/-10 degrees.",
 }
 MODE_INFO = {
-    "eco": "Earlier upshifts, keeps the RPM low (shift-score bias +15).",
-    "normal": "Balanced, neutral shifting (bias 0).",
-    "sport": "Holds gears longer, downshifts sooner (bias -15).",
+    "eco": "Soft pedal, early and smooth gear changes, low RPM, lowest consumption.",
+    "normal": "Balanced pedal and gear changes.",
+    "sport": "Sharp pedal, holds every gear to high RPM, quick gear changes.",
     "auto": "Your car picks Eco / Normal / Sport from your driving style, learned by your neural network.",
 }
+
+HABIT_LABELS = {"foot_speed": "Pedal speed", "pedal_depth": "Pedal depth", "acceleration": "Acceleration",
+                "braking": "Braking force"}
 
 
 class Scene:
@@ -302,6 +307,8 @@ class SetupScene(Scene):
         self.start = Button(pygame.Rect(x + w - 240, 570, 240, 50), "START", color=T.GREEN, text_color=T.BLACK, size=22,
                             on_click=self._start)
         self.error: Optional[str] = None
+        self._fuzzy = FuzzyController(mode="normal")
+        self._car_text: Dict[tuple, str] = {}
 
     def enter(self, **kwargs) -> None:
         last = self.app.last_setup
@@ -342,7 +349,8 @@ class SetupScene(Scene):
         if self.mode.value == AUTO_MODE:
             self._draw_adaptive_info(surface, active, x)
         else:
-            T.draw_text(surface, MODE_INFO[self.mode.value], (x, 370), 15, T.MUTED)
+            T.draw_text(surface, MODE_INFO[self.mode.value], (x, 362), 15, T.MUTED)
+        T.draw_text(surface, self._car_line(active), (x, 380), 15, T.TEXT)
         limits = self.app.config.app
         T.draw_text(surface, f"SESSION DURATION ({limits.session_min_minutes}-{limits.session_max_minutes} minutes; "
                     "End early anytime with the red End button)", (x, 405), 16, T.MUTED, bold=True)
@@ -358,10 +366,24 @@ class SetupScene(Scene):
         self.start.draw(surface)
 
 
+    def _car_line(self, profile) -> str:
+        """The numbers behind the selected mode; for Adaptive: this driver's own car."""
+        mode, cfg = self.mode.value, self.app.hybrid_cfg
+        style = profile.learning.style if profile is not None and self.app.uses_neural_network else None
+        key = (mode, style if mode == AUTO_MODE else None)
+        if key not in self._car_text:
+            ch = car_character(mode, style, cfg)
+            v = self.app.vehicle_cfg
+            opening = 100.0 * 0.4 ** (v.controls.throttle_response_exponent * ch.throttle_exponent_factor)
+            self._car_text[key] = (f"Car: 40 % pedal opens the engine {opening:.0f} %  |  shifts up near "
+                                   f"{round(shift_up_rpm(mode, style, cfg, self._fuzzy), -2):,.0f} rpm  |  gear change "
+                                   f"{v.transmission.shift_duration_s * ch.shift_duration_factor:.2f} s")
+        return self._car_text[key]
+
     def _draw_adaptive_info(self, surface: pygame.Surface, profile, x: int) -> None:
         """Adaptive: which mode the driver's network has learned (the drive starts in it)."""
         if not self.app.uses_neural_network:
-            T.draw_text(surface, "No trained neural network found: Adaptive drives as Normal.", (x, 370), 15, T.AMBER)
+            T.draw_text(surface, "No trained neural network found: Adaptive drives as Normal.", (x, 362), 15, T.AMBER)
             return
         style = profile.learning.style if profile is not None else None
         mode = self.app.mode_for_style(style)
@@ -371,10 +393,10 @@ class SetupScene(Scene):
         else:
             n = profile.learning.sessions
             rest = f" - learned from {n} drive{'s' if n != 1 else ''}; it can still change while you drive."
-        T.draw_text(surface, "Your style now: ", (x, 370), 15, T.MUTED)
+        T.draw_text(surface, "Your style now: ", (x, 362), 15, T.MUTED)
         x2 = x + T.text_size("Your style now: ", 15)[0]
-        T.draw_text(surface, tag, (x2, 370), 15, T.MODE_COLORS[mode], bold=True)
-        T.draw_text(surface, rest, (x2 + T.text_size(tag, 15, bold=True)[0], 370), 15, T.MUTED)
+        T.draw_text(surface, tag, (x2, 362), 15, T.MODE_COLORS[mode], bold=True)
+        T.draw_text(surface, rest, (x2 + T.text_size(tag, 15, bold=True)[0], 362), 15, T.MUTED)
 
 
 # --------------------------------------------------------------------------- settings
@@ -444,7 +466,7 @@ class SettingsScene(Scene):
         self.unit.draw(surface)
         audio = self.app.audio
         note = ("Audio unavailable on this system (mixer could not be opened)." if not audio.available else
-                "Engine sound: real-time synthesised sport turbo-4 (add recordings to assets/audio/)." if audio.synthesized
+                "Engine sound: simulated V8 in real time (add recordings to assets/audio/ to replace it)." if audio.synthesized
                 else f"Engine sound: {len(audio.recordings)} recordings from assets/audio/.")
         T.draw_text(surface, note, (self.panel.centerx, 490), 15, T.MUTED, anchor="center")
         T.draw_text(surface, "Saved to config/app_settings.json", (self.panel.centerx, 512), 14, T.MUTED, anchor="center")
@@ -454,26 +476,26 @@ class SettingsScene(Scene):
 
 
 # --------------------------------------------------------------------------- results
-def session_style(session: DrivingSession, fallback_model=None) -> Optional[float]:
-    """Mean NN style output (0 calm .. 1 aggressive) over the session's active driving, or None.
+def session_style(session: DrivingSession, base_model=None) -> Optional[float]:
+    """This drive's style (0 calm .. 1 aggressive), or None without enough active driving.
 
-    Measured after the drive; a fixed-mode drive (no network while driving) uses ``fallback_model``."""
-    model = getattr(session.controller.estimator, "model", None) or fallback_model
-    if model is None:
-        return None
+    Measured after the drive with the same calibrated style index the profile's network is trained on,
+    so it agrees with the habit bars and with the direction the learned score moves in."""
+    calibration = base_model.metadata.get("style_calibration") if base_model is not None else None
     F = session.drive_features()
-    if len(F) == 0:
+    if calibration is None or len(F) < 60:
         return None
-    active = (F[:, 0] > 2.0) | (F[:, 4] > 2.0) | (F[:, 2] > 3.0)
-    if active.sum() < 60:
+    raw, valid = style_index_raw(F, session.dt)
+    if valid.sum() < 60:
         return None
-    return float(np.mean(model.predict(F[active][::3])[:, 1]))
+    return float(np.mean(calibrate_style(raw[valid], calibration)))
 
 
 class ResultsScene(Scene):
     def __init__(self, app) -> None:
         super().__init__(app)
         self.session: Optional[DrivingSession] = None
+        self.habits: Optional[Dict[str, float]] = None
         self.graphs: Dict[str, pygame.Surface] = {}
         self.again = Button(pygame.Rect(T.CANVAS_W // 2 - 270, 652, 260, 50), "DRIVE AGAIN", color=T.ACCENT,
                             text_color=T.BLACK, size=20, on_click=lambda: app.switch("setup"))
@@ -488,6 +510,7 @@ class ResultsScene(Scene):
         self.style_before = (self.app.style_before.get(active.id, active.learning.style)
                              if active is not None else None)
         self.drive_style = session_style(session, self.app.base_model) if session is not None else None
+        self.habits = drive_habits(session.drive_features(), session.dt) if session is not None else None
         if session is not None and session.result is not None:
             self.graphs = render_session_graphs(session.result, size=(405, 230), unit=self.app.config.user.speed_unit,
                                                 max_safe_rpm=self.app.vehicle_cfg.engine.max_safe_rpm)
@@ -540,6 +563,21 @@ class ResultsScene(Scene):
             return "Normal 50"
         return T.mode_tag(self.app.mode_for_style(style), style_score(style))
 
+    def _draw_habits(self, surface: pygame.Surface, rect: pygame.Rect) -> None:
+        """The four habits the style score is made of: what the network learns about the driver."""
+        pygame.draw.line(surface, T.BORDER, (rect.x, rect.y - 6), (rect.right, rect.y - 6))
+        T.draw_text(surface, "HOW YOU DROVE (what your car learns from)", (rect.x, rect.y), 14, T.MUTED, bold=True)
+        if self.habits is None:
+            T.draw_text(surface, "Not enough driving to measure.", (rect.x, rect.y + 24), 15, T.MUTED)
+            return
+        col = (rect.w - 30) // 2
+        for i, (key, label) in enumerate(HABIT_LABELS.items()):
+            x, y = rect.x + (i % 2) * (col + 30), rect.y + 22 + (i // 2) * 23
+            v = self.habits[key]
+            T.draw_text(surface, label, (x, y), 14, T.TEXT)
+            T.draw_bar(surface, pygame.Rect(x + 130, y + 3, col - 172, 10), v, T.style_color(v))
+            T.draw_text(surface, f"{100 * v:.0f}", (x + col, y), 14, T.TEXT, anchor="topright", mono=True)
+
     def _draw_learning(self, surface: pygame.Surface) -> None:
         """One line: this drive's style score, and how the profile's car mode changed after it."""
         parts = []
@@ -579,9 +617,10 @@ class ResultsScene(Scene):
         T.draw_panel(surface, right, radius=12)
         T.draw_text(surface, "SUMMARY", (left.x + 20, left.y + 14), 16, T.MUTED, bold=True)
         for i, (k, v) in enumerate(self._rows()):
-            y = left.y + 48 + i * 40
+            y = left.y + 42 + i * 29
             T.draw_text(surface, k, (left.x + 20, y), 17, T.TEXT)
             T.draw_text(surface, v, (left.right - 20, y), 17, T.ACCENT, anchor="topright", bold=True)
+        self._draw_habits(surface, pygame.Rect(left.x + 20, left.y + 222, left.w - 40, 70))
         T.draw_text(surface, "SESSION", (right.x + 20, right.y + 14), 16, T.MUTED, bold=True)
         for i, (k, v) in enumerate(self._meta()):
             y = right.y + 44 + i * 36

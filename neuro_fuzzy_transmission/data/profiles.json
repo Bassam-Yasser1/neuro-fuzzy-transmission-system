@@ -1,0 +1,65 @@
+{
+  "active": "872de2aa5181",
+  "profiles": [
+    {
+      "id": "872de2aa5181",
+      "name": "aggressive",
+      "created": "2026-12-17T17:18:34",
+      "road": "city",
+      "mode": "normal",
+      "duration_min": 1,
+      "stats": {
+        "sessions": 503,
+        "distance_km": 743.2041,
+        "fuel_l": 155.1512,
+        "drive_time_s": 30260.03
+      },
+      "learning": {
+        "style": 0.98,
+        "sessions": 502,
+        "samples": 13746,
+        "last_trained": "2026-12-18T01:51:19"
+      }
+    },
+    {
+      "id": "8fcfcd7e1f8d",
+      "name": "normal",
+      "created": "2026-12-17T17:59:17",
+      "road": "city",
+      "mode": "auto",
+      "duration_min": 5,
+      "stats": {
+        "sessions": 500,
+        "distance_km": 553.5438,
+        "fuel_l": 74.5821,
+        "drive_time_s": 30000.0
+      },
+      "learning": {
+        "style": 0.3525,
+        "sessions": 500,
+        "samples": 11772,
+        "last_trained": "2026-12-17T18:37:40"
+      }
+    },
+    {
+      "id": "a848d08e748c",
+      "name": "calm",
+      "created": "2026-12-17T18:37:40",
+      "road": "city",
+      "mode": "auto",
+      "duration_min": 5,
+      "stats": {
+        "sessions": 500,
+        "distance_km": 293.5656,
+        "fuel_l": 25.1153,
+        "drive_time_s": 30000.0
+      },
+      "learning": {
+        "style": 0.0472,
+        "sessions": 500,
+        "samples": 11729,
+        "last_trained": "2026-12-17T18:46:13"
+      }
+    }
+  ]
+}

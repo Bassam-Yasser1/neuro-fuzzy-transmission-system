@@ -67,6 +67,9 @@ class App:
         self.last_setup = self.default_setup
         self.profiles = profiles if profiles is not None else ProfileStore.load()
         self._load_profile_setup()
+        for p in self.profiles.profiles:               # base network retrained: rebuild the drivers' networks
+            if self.learning.submit_rebase(p.id) is not None:
+                self.learning_status[p.id] = "learning"
         self._seed = 0
         self.running = True
         self.frames = 0

@@ -144,7 +144,10 @@ class ScenarioTests(unittest.TestCase):
         for mode in MODES:
             m = self.runs[("deceleration_braking", mode)]["metrics"]
             self.assertEqual(m["upshifts_while_braking"], 0)
-            self.assertEqual(m["upshifts"], 0)
+            # Sport may cruise in 4th and shift up when the throttle is released, but never once braking starts (5 s)
+            late = [e for e in self.runs[("deceleration_braking", mode)]["result"].shift_events
+                    if e.direction > 0 and e.time_s >= 5.0]
+            self.assertEqual(late, [])
 
     def test_braking_scenario_decelerates_without_engine_braking(self):
         res = self.runs[("deceleration_braking", "normal")]["result"]
@@ -157,9 +160,13 @@ class ScenarioTests(unittest.TestCase):
         self.assertLess(v[-1], 1.0)                                   # ends stopped
         self.assertEqual(res.final_state.gear, 1)                     # standstill rule
 
-    def test_uphill_has_no_upshift_under_heavy_load(self):
+    def test_uphill_has_no_premature_upshift_under_heavy_load(self):
+        # The car is strong enough to keep accelerating up the 6 degree climb, so it must upshift
+        # eventually (else it sits on the rev limiter) - but never early, at low/mid RPM.
         for mode in MODES:
-            self.assertEqual(self.runs[("uphill_climb", mode)]["metrics"]["upshifts_under_heavy_uphill_load"], 0)
+            for e in self.runs[("uphill_climb", mode)]["result"].shift_events:
+                if e.direction > 0:
+                    self.assertGreaterEqual(e.engine_rpm, 3500.0, f"{mode}: premature upshift {e}")
 
     def test_downhill_does_not_downshift(self):
         for mode in MODES:
@@ -172,9 +179,8 @@ class ScenarioTests(unittest.TestCase):
             self.assertAlmostEqual(m["avg_speed_kmh"], 60.0, delta=1.5)
 
     def test_modes_use_the_same_pipeline_but_differ_in_calibration(self):
-        e = self.runs[("gentle_acceleration", "eco")]["result"].shift_events[0].time_s
-        n = self.runs[("gentle_acceleration", "normal")]["result"].shift_events[0].time_s
-        s = self.runs[("gentle_acceleration", "sport")]["result"].shift_events[0].time_s
+        # RPM, not time: the modes also accelerate differently, so Sport reaches its shift point sooner
+        e, n, s = (self.runs[("gentle_acceleration", m)]["result"].shift_events[0].engine_rpm for m in MODES)
         self.assertLess(e, n)
         self.assertLess(n, s)
 
@@ -293,6 +299,31 @@ class ModeCalibrationTests(unittest.TestCase):
         self.assertEqual(c.config.mode_shift_bias["eco"], 11.0)
         base = c.evaluate(50, 3200, 50, 0, 0, driving_mode="normal")
         self.assertAlmostEqual(c.evaluate(50, 3200, 50, 0, 0, driving_mode="eco") - base, 11.0)
+
+
+class ModeCharacterTests(unittest.TestCase):
+    """Eco / Normal / Sport must feel clearly different, not just shift a few km/h apart."""
+
+    @classmethod
+    def setUpClass(cls):
+        from src.utils.config import load_fuzzy_config
+        bias = dict(load_fuzzy_config().mode_shift_bias)
+        cls.runs = {thr: probe_modes(bias, thr, 45, CFG) for thr in (40, 100)}
+
+    def test_upshift_rpm_is_far_apart(self):
+        for thr, r in self.runs.items():
+            e, n, s = (r[m]["shifts"][0][4] for m in MODES)
+            if thr < 60:                      # at full pedal Eco deliberately gives up its early shifts
+                self.assertGreater(n - e, 700, f"throttle {thr}")
+            self.assertGreater(s - n, 500, f"throttle {thr}")
+            self.assertLess(s, CFG.engine.max_safe_rpm)
+
+    def test_same_pedal_gives_more_speed_and_consumption_in_sport(self):
+        r = self.runs[40]
+        for key in ("avg_speed_kmh", "l_per_100km"):
+            e, n, s = (r[m][key] for m in MODES)
+            self.assertLess(e * 1.1, n, key)
+            self.assertLess(n * 1.1, s, key)
 
 
 if __name__ == "__main__":

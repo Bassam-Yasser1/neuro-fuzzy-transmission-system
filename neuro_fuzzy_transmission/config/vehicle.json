@@ -2,7 +2,7 @@
   "vehicle": {
     "mass_kg": 1200.0,
     "wheel_radius_m": 0.29,
-    "drag_coefficient": 0.30,
+    "drag_coefficient": 0.28,
     "frontal_area_m2": 2.0,
     "rolling_resistance_coeff": 0.012,
     "drivetrain_efficiency": 0.85
@@ -28,14 +28,15 @@
     "max_safe_rpm": 6000.0,
     "start_duration_s": 1.0,
     "torque_curve_rpm": [800, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000],
-    "torque_curve_nm": [80, 94, 112, 121, 126, 129, 130, 127, 120, 111, 100, 86]
+    "torque_curve_nm": [130, 152, 182, 198, 208, 214, 217, 215, 208, 196, 180, 160]
   },
   "brakes": {
     "max_brake_force_n": 9000.0,
     "torque_cut_brake_percent": 5.0
   },
   "controls": {
-    "pedal_return_rate_percent_per_s": 250.0
+    "pedal_return_rate_percent_per_s": 250.0,
+    "throttle_response_exponent": 0.6
   },
   "fuel": {
     "idle_fuel_flow_lph": 0.8,

@@ -6,16 +6,16 @@ from pathlib import Path
 
 import numpy as np
 
-from src.hybrid.controller import HybridController, mode_for_style, style_score
+from src.hybrid.controller import HybridController, car_character, mode_for_style, style_score
 from src.hybrid.estimators import HeuristicDemandEstimator, NeuralDemandEstimator, create_estimator
 from src.neural_network.activations import relu, relu_grad, sigmoid, sigmoid_grad
 from src.neural_network.dataset import ScriptedDriver, run_episode, split_episodes
-from src.neural_network.labels import (calibrate_style, driving_labels, fit_style_calibration, hindsight_demand,
+from src.neural_network.labels import (calibrate_style, drive_habits, driving_labels, fit_style_calibration, hindsight_demand,
                                        style_index_raw)
 from src.neural_network.losses import mse, mse_grad
 from src.neural_network.model import NeuralNetwork
 from src.neural_network.personalization import (LearningWorker, delete_profile_data, fine_tune_profile,
-                                                load_profile_model, prepare_session, profile_dir)
+                                                load_profile_model, needs_rebase, prepare_session, profile_dir)
 from src.neural_network.trainer import TrainConfig, regression_metrics, to_unit_targets, train
 from src.simulation.road import ConstantGradientRoad
 from src.simulation.vehicle import Vehicle
@@ -392,6 +392,80 @@ class StyleControllerTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             create_estimator(cfg)
         self.assertIsInstance(create_estimator(cfg, allow_fallback=True), HeuristicDemandEstimator)
+
+
+class CarCharacterTests(unittest.TestCase):
+    """Adaptive: the learned style changes how the whole car responds; fixed modes ignore it."""
+
+    def test_adaptive_blends_the_presets_by_style(self):
+        lo, hi = HCFG.style.full_effect
+        presets = HCFG.mode_character
+        self.assertEqual(car_character("auto", lo, HCFG), presets["eco"])
+        self.assertEqual(car_character("auto", 0.5, HCFG), presets["normal"])
+        self.assertEqual(car_character("auto", None, HCFG), presets["normal"])
+        sport = car_character("auto", 1.0, HCFG)
+        self.assertAlmostEqual(sport.rpm_scale, presets["sport"].rpm_scale)
+        mid = car_character("auto", (0.5 + hi) / 2, HCFG)
+        self.assertTrue(presets["sport"].throttle_exponent_factor < mid.throttle_exponent_factor < 1.0)
+
+    def test_fixed_modes_ignore_the_style(self):
+        for mode, preset in HCFG.mode_character.items():
+            for style in (None, 0.0, 1.0):
+                self.assertEqual(car_character(mode, style, HCFG), preset)
+
+    def test_controller_applies_the_character_to_the_car(self):
+        seen = {}
+        for mode in ("eco", "normal", "sport"):
+            v = Vehicle(VCFG, ConstantGradientRoad(0.0))
+            v.reset(engine_running=True)
+            hc = HybridController(VCFG, HCFG, estimator=HeuristicDemandEstimator(), mode=mode)
+            hc.control(v, 40.0, 0.0)
+            seen[mode] = (v.engine_throttle_pct(40.0), v.transmission.shift_duration_s, hc.shift_point_rpm)
+        self.assertTrue(seen["eco"][0] < seen["normal"][0] < seen["sport"][0])
+        self.assertTrue(seen["eco"][1] > seen["normal"][1] > seen["sport"][1])
+        self.assertTrue(seen["eco"][2] < seen["normal"][2] < seen["sport"][2])
+        self.assertAlmostEqual(v.engine_throttle_pct(100.0), 100.0)      # full pedal is full power in every mode
+
+
+class StyleHabitTests(unittest.TestCase):
+    @staticmethod
+    def _presses(step_frames, depth=45.0):
+        """60 s of repeated presses to ``depth`` taking ``step_frames`` frames (1 = mouse click)."""
+        thr = np.zeros(3600)
+        for start in range(0, 3600, 360):
+            thr[start + 60:start + 300] = depth
+            thr[start + 60:start + 60 + step_frames] = np.linspace(depth / step_frames, depth, step_frames)
+        F = np.zeros((3600, 6))
+        F[:, 0], F[:, 2] = thr, 50.0
+        F[:, 1] = np.clip(np.diff(thr, prepend=0.0) * 60, -100, 100)
+        return F
+
+    def test_a_stab_counts_as_faster_than_a_slow_press(self):
+        stab, slow = drive_habits(self._presses(1), 1 / 60), drive_habits(self._presses(90), 1 / 60)
+        self.assertGreater(stab["foot_speed"], slow["foot_speed"] + 0.4)
+        self.assertGreater(np.mean(style_index_raw(self._presses(1), 1 / 60)[0]),
+                           np.mean(style_index_raw(self._presses(90), 1 / 60)[0]))
+
+    def test_no_driving_gives_no_habits(self):
+        self.assertIsNone(drive_habits(np.zeros((600, 6)), 1 / 60))
+
+
+class RebaseTests(unittest.TestCase):
+    def test_profile_is_rebuilt_when_the_base_network_changes(self):
+        cfg = load_nn_config().personalization
+        old, new = tiny_base(), tiny_base()
+        new.set_params([p * 1.1 for p in new.get_params()])
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            s = prepare_session(drive("aggressive"), 1 / 60, CAL, 0.5, cfg)
+            fine_tune_profile("p1", old, s, cfg, root)
+            self.assertFalse(needs_rebase("p1", old, root))
+            self.assertTrue(needs_rebase("p1", new, root))
+            self.assertFalse(needs_rebase("unknown", new, root))
+            r = fine_tune_profile("p1", new, None, cfg, root)
+            self.assertTrue(r.trained)
+            self.assertEqual(r.trained_sessions, 1)              # rebuilding is not a new drive
+            self.assertFalse(needs_rebase("p1", new, root))
 
 
 if __name__ == "__main__":

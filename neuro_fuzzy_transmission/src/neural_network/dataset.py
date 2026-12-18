@@ -70,8 +70,8 @@ DRIVERS: Dict[str, DriverParams] = {
 class ScriptedDriver:
     """Hidden-intent driver; ``step(state, dt)`` returns (throttle %, brake %, demand label %)."""
 
-    def __init__(self, cls: str, rng: np.random.Generator) -> None:
-        self.p = DRIVERS[cls]
+    def __init__(self, cls: str, rng: np.random.Generator, params: Optional[DriverParams] = None) -> None:
+        self.p = params or DRIVERS[cls]
         self.rng = rng
         self.intent = 0.0
         self.throttle = 0.0

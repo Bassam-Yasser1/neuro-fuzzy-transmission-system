@@ -1,15 +1,17 @@
-"""Engine audio manager: streams the real-time :class:`~src.audio.engine_synth.EngineSynth` to the
+"""Engine audio manager: streams the real-time engine sound to the
 Pygame mixer, with global volume/mute and pause.  Never blocks the application: if the mixer cannot
 be opened the manager is simply inactive.
 
-Streaming: a daemon thread renders short blocks (~46 ms) and keeps exactly one block queued on a
+Streaming: a daemon thread renders short blocks (~70 ms) and keeps exactly one block queued on a
 dedicated mixer channel (SDL_mixer starts a queued chunk gaplessly when the current one ends).  The
 simulation only publishes the latest :class:`EngineInput`; pitch, timbre and loudness are computed
 continuously by the synth, so the sound follows RPM, throttle, load, gear shifts and the ignition
 state without steps.
 
 Sound source: real engine recordings in ``assets/audio/`` (``on_<rpm>`` / ``off_<rpm>`` loops, see
-:mod:`src.audio.engine_samples`) when present, otherwise the procedural sport synthesiser.
+:mod:`src.audio.engine_samples`) when present, otherwise the simulated V8 (:mod:`src.audio.engine_v8`,
+needs the exhaust responses in ``assets/audio/exhaust/``), otherwise the procedural four-cylinder.
+The tyre sound of hard braking (:mod:`src.audio.brake_synth`) is mixed on top of any of them.
 """
 from __future__ import annotations
 
@@ -22,8 +24,11 @@ from typing import List, Optional
 import numpy as np
 import pygame
 
+from src.audio.brake_synth import BrakeSynth
 from src.audio.engine_samples import SampleEngine, find_bank_files
 from src.audio.engine_synth import EngineInput, EngineSynth
+from src.audio.engine_v8 import has_exhaust_responses
+from src.audio.render_process import V8Process
 from src.utils import paths
 from src.simulation.engine import IgnitionState
 from src.simulation.vehicle import VehicleState
@@ -51,8 +56,10 @@ class AudioManager:
         self.missing_assets: List[str] = []
         self.idle_rpm = float(idle_rpm)
         self.max_rpm = float(max_rpm)
-        self.synth = None                              # EngineSynth or SampleEngine
+        self.synth = None                              # V8Process, SampleEngine or EngineSynth
+        self.brakes: Optional[BrakeSynth] = None
         self._input = EngineInput(volume=self.master_volume)
+        self._brake_pct = 0.0
         self._paused = False
         self._reset_requested = False
         self._stop = threading.Event()
@@ -70,6 +77,7 @@ class AudioManager:
                 raise RuntimeError(f"unsupported mixer sample size {size}")
             self._channels_out = channels
             self.synth = self._make_source(freq)
+            self.brakes = BrakeSynth(freq)
             pygame.mixer.set_num_channels(max(8, pygame.mixer.get_num_channels()))
             self._channel = pygame.mixer.Channel(0)
             self._thread = threading.Thread(target=self._feed, name="engine-audio", daemon=True)
@@ -91,6 +99,11 @@ class AudioManager:
                 return eng
             except Exception as exc:  # unreadable/broken files: fall back to the synthesiser
                 log.warning("Engine recordings unusable (%s); using the synthesiser", exc)
+        if has_exhaust_responses(self.assets_dir / "exhaust"):
+            try:
+                return V8Process(self.assets_dir / "exhaust", sample_rate=freq)
+            except Exception as exc:
+                log.warning("Exhaust responses unusable (%s); using the simple synthesiser", exc)
         self.missing_assets.append("on_<rpm>/off_<rpm> engine recordings (synthesiser in use)")
         return EngineSynth(sample_rate=freq, sport=True)
 
@@ -100,7 +113,10 @@ class AudioManager:
         if self._reset_requested:
             self._reset_requested = False
             synth.reset()
-        block = synth.render(BLOCK_FRAMES, self._input)
+            self.brakes.reset()
+        p = self._input
+        block = synth.render(BLOCK_FRAMES, p)
+        block = block + self.brakes.render(BLOCK_FRAMES, self._brake_pct, p.speed_mps, p.volume)
         if self._channels_out == 1:
             block = block.mean(axis=1, keepdims=True)
         elif self._channels_out > 2:
@@ -159,6 +175,7 @@ class AudioManager:
         if not self.available:
             return
         self._input = EngineInput(volume=self.master_volume, idle_rpm=self.idle_rpm, max_rpm=self.max_rpm)
+        self._brake_pct = 0.0
         self._reset_requested = True
 
     def pause(self) -> None:
@@ -175,6 +192,7 @@ class AudioManager:
         """Publish the latest vehicle state to the synth (cheap; called every frame)."""
         if not self.available:
             return
+        self._brake_pct = float(state.brake_pct)
         self._input = EngineInput(
             mode=_MODE.get(state.ignition, "off"),
             rpm=float(state.engine_rpm),
@@ -192,6 +210,8 @@ class AudioManager:
             self._stop.set()
             if self._thread is not None:
                 self._thread.join(timeout=1.0)
+            if hasattr(self.synth, "close"):
+                self.synth.close()
             if self._prev_switch_interval is not None:
                 sys.setswitchinterval(self._prev_switch_interval)
                 self._prev_switch_interval = None

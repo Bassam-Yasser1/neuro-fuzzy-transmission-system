@@ -215,11 +215,14 @@ class Dashboard:
         # ignition state pill
         ign = st.ignition
         color = {IgnitionState.OFF: T.RED, IgnitionState.STARTING: T.AMBER, IgnitionState.RUNNING: T.GREEN}[ign]
-        pill = pygame.Rect(r.right - 480, y - 13, 118, 26)
+        label = f"ENGINE {ign.value}"
+        pill_w = max(118, 26 + T.text_size(label, 13, bold=True)[0] + 14)   # fit the text ("ENGINE STARTING" is long)
+        pill = pygame.Rect(0, y - 13, pill_w, 26)
+        pill.right = self.ignition_button.rect.x - 12                        # grows to the left, never under the button
         pygame.draw.rect(surface, T.shade(color, 0.35), pill, border_radius=13)
         pygame.draw.rect(surface, color, pill, width=2, border_radius=13)
         pygame.draw.circle(surface, color, (pill.x + 14, pill.centery), 6)
-        T.draw_text(surface, f"ENGINE {ign.value}", (pill.x + 26, pill.centery), 13, T.TEXT, anchor="midleft", bold=True)
+        T.draw_text(surface, label, (pill.x + 26, pill.centery), 13, T.TEXT, anchor="midleft", bold=True)
         if s.paused:
             pr = pygame.Rect(r.x + 470, y - 13, 100, 26)
             pygame.draw.rect(surface, T.AMBER, pr, border_radius=13)
@@ -247,7 +250,8 @@ class Dashboard:
         # left column: throttle / load / fuel
         lx, lw = panel.x + 16, 220
         rows = [
-            ("THROTTLE", st.throttle_request_pct / 100.0, f"{st.throttle_request_pct:3.0f} %", T.GREEN),
+            ("THROTTLE", st.throttle_request_pct / 100.0, f"{st.throttle_request_pct:3.0f} % > engine {s.vehicle.engine_throttle_pct(st.throttle_request_pct):3.0f} %",
+             T.GREEN),
             ("ENGINE LOAD", st.engine_load_pct / 100.0, f"{st.engine_load_pct:3.0f} %", T.AMBER),
             ("FUEL LEVEL", st.fuel_level_l / s.cfg.fuel.tank_capacity_l, f"{st.fuel_level_l:4.1f} L", T.BLUE),
         ]

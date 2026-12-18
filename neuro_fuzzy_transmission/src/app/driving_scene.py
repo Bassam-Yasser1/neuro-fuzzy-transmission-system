@@ -32,6 +32,7 @@ class DrivingScene(Scene):
                    on_click=lambda: self._finish("user")),
         ]
         self._frame_dt = 0.0
+        self._off_refused_s = 0.0      # how long to show the 'cannot switch off while moving' notice
         self._recorded = False
 
     # ------------------------------------------------------------------ lifecycle
@@ -92,7 +93,7 @@ class DrivingScene(Scene):
             elif event.key == pygame.K_i:
                 s.ignition_on()
             elif event.key == pygame.K_o:
-                s.ignition_off()
+                self._request_engine_off()
             return
         if s.paused:
             for b in self.pause_buttons:
@@ -100,9 +101,19 @@ class DrivingScene(Scene):
             return
         action = self.dashboard.handle_event(event)
         if action == "ignition":
-            s.toggle_ignition()
+            if s.state.ignition is IgnitionState.OFF:
+                s.ignition_on()
+            else:
+                self._request_engine_off()
         elif action == "end":
             self._finish("user")
+
+    def _request_engine_off(self) -> None:
+        s = self.session
+        if s.running and s.engine_off_locked:
+            self._off_refused_s = 2.0       # ignored while moving; tell the driver why
+            return
+        s.ignition_off()
 
     # ------------------------------------------------------------------ frame
     def update(self, dt: float) -> None:
@@ -110,6 +121,7 @@ class DrivingScene(Scene):
         if s is None:
             return
         self._frame_dt = dt if s.running else 0.0
+        self._off_refused_s = max(0.0, self._off_refused_s - dt)
         if s.running:
             s.advance(dt)
         self.app.audio.update(s.state)
@@ -126,6 +138,9 @@ class DrivingScene(Scene):
         if st.ignition is IgnitionState.OFF and st.speed_kmh < 1:
             T.draw_text(surface, "Engine OFF - press I or the IGNITION button to start", (T.CANVAS_W // 2, 60), 22,
                         T.AMBER, anchor="center", bold=True)
+        if self._off_refused_s > 0 and st.ignition is not IgnitionState.OFF:
+            T.draw_text(surface, "Cannot switch the engine off while the car is moving - stop first",
+                        (T.CANVAS_W // 2, 60), 22, T.AMBER, anchor="center", bold=True)
         self.dashboard.draw(surface, self.app.config.user.speed_unit)
         if s.paused:
             overlay = pygame.Surface((T.CANVAS_W, T.CANVAS_H), pygame.SRCALPHA)

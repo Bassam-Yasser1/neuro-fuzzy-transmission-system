@@ -7,7 +7,7 @@
 2. Personalisation demo: two fresh profiles are fine-tuned exactly as in the game (hindsight demand +
    calibrated style labels, replay buffer, L2 pull to the base model) - one on Calm test episodes,
    one on Aggressive test episodes - and then drive the same scripted evaluation scenarios.  The
-   report shows how the two profiles' cars shift differently for identical pedal inputs.
+   report shows how the two profiles' cars shift differently for identical pedal inputs (Adaptive mode).
 
 Writes ``outputs/neural_network/evaluation.json`` and plots.
 """
@@ -87,7 +87,7 @@ def personalization_demo(base, data, te, dt, n_sessions, log=print):
         sc = SCENARIOS[name]
         row = {}
         for label, est in estimators.items():
-            run = run_scenario(sc, "normal", 0, estimator=est)
+            run = run_scenario(sc, "auto", 0, estimator=est)        # Adaptive, as in the game
             ups = [e.engine_rpm for e in run["result"].shift_events if e.direction > 0 and e.reason == "accepted"]
             m = run["metrics"]
             row[label] = {"avg_rpm": m.get("avg_rpm"), "upshifts": m.get("upshifts"), "downshifts": m.get("downshifts"),

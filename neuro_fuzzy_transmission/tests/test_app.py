@@ -15,9 +15,13 @@ import pygame
 from src.app.pedals import Pedal
 from src.app.profiles import MAX_NAME_LENGTH, MAX_PROFILES, ProfileError, ProfileStore
 from src.app.session import DrivingSession, SessionSetup
+from src.audio.brake_synth import BrakeSynth
 from src.audio.engine_audio import AudioManager
 from src.audio.engine_samples import SampleEngine, make_seamless
 from src.audio.engine_synth import EngineInput, EngineSynth, render_to_array
+from src.audio.engine_v8 import V8Engine
+from src.audio.render_process import V8Process
+from src.utils import paths
 from src.hybrid.estimators import HeuristicDemandEstimator
 from src.simulation.engine import IgnitionState
 from src.ui.units import format_duration, format_speed, kmh_to_unit
@@ -93,6 +97,13 @@ class DrivingSessionTests(unittest.TestCase):
         _steps(s, 120, throttle=100)
         self.assertEqual(s.state.ignition, IgnitionState.RUNNING)
         self.assertGreater(s.state.speed_kmh, 5.0)
+        self.assertFalse(s.ignition_off())                          # refused while moving
+        self.assertFalse(s.toggle_ignition())
+        _steps(s, 2)
+        self.assertEqual(s.state.ignition, IgnitionState.RUNNING)
+        s.accelerator.release()
+        _steps(s, 3000, brake=100)                                  # come to a stop
+        self.assertLess(s.state.speed_kmh, 1.0)
         self.assertTrue(s.ignition_off())
         _steps(s, 2)
         self.assertEqual(s.state.engine_rpm, 0.0)
@@ -341,6 +352,84 @@ class AudioTests(unittest.TestCase):
         am.stop_engine()
         am.shutdown()
         self.assertFalse(am.available)
+
+    def _brake(self, brake, kmh, synth=None, blocks=20, n=2048):
+        synth = synth or BrakeSynth(44100)
+        return np.concatenate([synth.render(n, brake, kmh / 3.6) for _ in range(blocks)])
+
+    def test_only_hard_braking_at_speed_is_heard(self):
+        for brake, kmh in ((0, 100), (50, 100), (100, 0), (100, 5)):
+            self.assertEqual(self._rms(self._brake(brake, kmh)), 0.0, (brake, kmh))
+        hard, medium = self._brake(100, 100), self._brake(75, 100)
+        self.assertGreater(self._rms(hard), 1.5 * self._rms(medium))
+        self.assertGreater(self._rms(medium), 0.005)
+        self.assertLess(float(np.abs(hard).max()), 0.6)              # restrained, leaves headroom
+
+    def test_brake_sound_bites_then_settles_and_fades_smoothly(self):
+        synth = BrakeSynth(44100)
+        x = self._brake(100, 100, synth, blocks=44)
+        self.assertGreater(self._rms(x[4410:17640]), 1.1 * self._rms(x[-44100:]))
+        tail = self._brake(0, 100, synth, blocks=30)
+        self.assertLess(abs(float(tail[0, 0] - x[-1, 0])), 0.1)      # no click at the block boundary
+        self.assertEqual(self._rms(tail[-2048:]), 0.0)
+        self._brake(100, 100, synth, blocks=3)
+        synth.reset()
+        self.assertEqual(self._rms(self._brake(0, 100, synth, blocks=1)), 0.0)
+
+    EXHAUST = paths.ASSETS_DIR / "audio" / "exhaust"
+
+    def test_v8_is_rich_follows_rpm_and_throttle(self):
+        sr = 44100
+        eng = V8Engine(self.EXHAUST, sr)
+        levels = {}
+        for rpm, throttle in ((2400, 1.0), (4800, 1.0), (4800, 0.0)):
+            eng.reset()
+            x = render_to_array(eng, [(EngineInput("run", rpm, throttle, 0.9 * throttle), 60)], 2048)[sr:, 0]
+            levels[rpm, throttle] = self._rms(x)
+            spec = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+            f = np.fft.rfftfreq(len(x), 1 / sr)
+            order = f / (rpm / 120.0)                                   # everything sits on engine half-orders
+            near = np.abs(order - np.rint(order)) < 0.15
+            band = (f > 30) & (f < 600)
+            self.assertGreater(spec[band & near].sum(), 0.8 * spec[band].sum())
+            if throttle:                                                # not a hum: real upper harmonics
+                self.assertGreater(spec[f > 800].sum(), 0.05 * spec.sum())
+        self.assertGreater(levels[4800, 1.0], 1.5 * levels[4800, 0.0])
+
+    def test_v8_states_shift_cut_and_blocks(self):
+        sr = 44100
+        eng = V8Engine(self.EXHAUST, sr)
+        self.assertEqual(self._rms(eng.render(1024, EngineInput("off"))), 0.0)
+        self.assertGreater(self._rms(render_to_array(eng, [(EngineInput("crank"), 30)], 1024)), 0.01)
+        pull = EngineInput("run", 5000, 1.0, 0.9)
+        render_to_array(eng, [(pull, 80)], 1024)
+        self.assertGreater(eng._boost, 0.5)
+        eng.render(1024, EngineInput("run", 5000, 1.0, 0.0, shifting=True))
+        self.assertGreater(eng._bov, 0.3)                               # blow-off valve on the shift
+        render_to_array(eng, [(EngineInput("run", 4000, 1.0, 0.0, shifting=True), 8)], 1024)
+        self.assertLess(eng._drive, 0.2)                                # ignition cut
+        tail = render_to_array(eng, [(EngineInput("off"), 200)], 1024)
+        self.assertEqual(self._rms(tail[-sr:]), 0.0)
+        # the block size must not change the sound's continuity
+        eng.reset()
+        a = render_to_array(eng, [(EngineInput("run", 3000, 0.5, 0.5), 300)], 512)
+        steps = np.abs(np.diff(a[sr // 2:, 0]))
+        seams = np.abs(np.diff(a[:, 0]))[511::512][50:]
+        self.assertLess(np.percentile(seams, 95), 1.5 * np.percentile(steps, 95))
+
+    def test_v8_process_matches_local_engine_and_survives_a_crash(self):
+        p = EngineInput("run", 3000, 1.0, 0.8)
+        proc = V8Process(self.EXHAUST, 22050)
+        try:
+            local = V8Engine(self.EXHAUST, 22050)
+            for _ in range(3):
+                np.testing.assert_allclose(proc.render(1024, p), local.render(1024, p), atol=1e-6)
+            proc._proc.kill()
+            proc._proc.wait()
+            self.assertEqual(proc.render(1024, p).shape, (1024, 2))     # falls back in-process
+            self.assertIsNotNone(proc._local)
+        finally:
+            proc.close()
 
     def test_manager_prefers_recordings(self):
         pygame.init()

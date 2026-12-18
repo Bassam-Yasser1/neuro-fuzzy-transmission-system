@@ -30,12 +30,15 @@ def wheel_rpm(speed_mps: float, wheel_radius_m: float) -> float:
 class Transmission:
     def __init__(self, params: TransmissionParams) -> None:
         self._p = params
+        self.shift_duration_s = params.shift_duration_s   # duration of the NEXT shift (mode dependent)
         self.reset()
 
     def reset(self, gear: int = 1) -> None:
         self._check_gear(gear)
         self.gear = gear
         self.pending_gear: Optional[int] = None
+        self.shift_duration_s = self._p.shift_duration_s
+        self._active_duration = self.shift_duration_s     # latched when a shift starts
         self._shift_elapsed = 0.0
         self.time_since_last_shift_s = math.inf   # no shift has happened yet
         self.shift_count = 0
@@ -71,9 +74,9 @@ class Transmission:
     @property
     def shift_progress(self) -> float:
         """0..1 progress of the shift in progress (0 when not shifting)."""
-        if self.pending_gear is None or self._p.shift_duration_s <= 0:
+        if self.pending_gear is None or self._active_duration <= 0:
             return 0.0
-        return min(1.0, self._shift_elapsed / self._p.shift_duration_s)
+        return min(1.0, self._shift_elapsed / self._active_duration)
 
     @property
     def torque_factor(self) -> float:
@@ -101,9 +104,10 @@ class Transmission:
             self.downshift_count += 1
         self.shift_count += 1
         self.time_since_last_shift_s = 0.0
-        if self._p.shift_duration_s <= 0:
+        if self.shift_duration_s <= 0:
             self.gear = target_gear
         else:
+            self._active_duration = self.shift_duration_s
             self.pending_gear = target_gear
             self._shift_elapsed = 0.0
         return True
@@ -113,7 +117,7 @@ class Transmission:
         self.time_since_last_shift_s += dt
         if self.pending_gear is not None:
             self._shift_elapsed += dt
-            if self._shift_elapsed >= self._p.shift_duration_s:
+            if self._shift_elapsed >= self._active_duration:
                 self.gear = self.pending_gear
                 self.pending_gear = None
                 self._shift_elapsed = 0.0

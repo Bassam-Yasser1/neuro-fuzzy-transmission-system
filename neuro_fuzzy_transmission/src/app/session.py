@@ -37,6 +37,9 @@ from src.utils.config import AUTO_MODE, ROADS, SESSION_MODES, HybridConfig, Vehi
 
 MAX_STEPS_PER_FRAME = 6     # cap so a long stall never produces a burst of catch-up physics
 
+# The engine can only be switched off once the car is (practically) at a standstill.
+ENGINE_OFF_MAX_SPEED_KMH = 1.0
+
 
 @dataclass
 class SessionSetup:
@@ -148,7 +151,15 @@ class DrivingSession:
         return self.vehicle.start_engine() if self.running else False
 
     def ignition_off(self) -> bool:
-        return self.vehicle.stop_engine() if self.running else False
+        """Switch the engine off - refused while the car is still moving (safety lock)."""
+        if not self.running or self.engine_off_locked:
+            return False
+        return self.vehicle.stop_engine()
+
+    @property
+    def engine_off_locked(self) -> bool:
+        """True while the car moves: the ignition-off request is ignored until it has stopped."""
+        return abs(self.state.speed_kmh) > ENGINE_OFF_MAX_SPEED_KMH
 
     def toggle_ignition(self) -> bool:
         if self.state.ignition is IgnitionState.OFF:

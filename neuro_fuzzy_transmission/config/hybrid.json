@@ -62,6 +62,12 @@
     "score_bias_gain": 12.0,
     "ema_time_constant_s": 8.0,
     "auto_mode_thresholds": [0.35, 0.65],
-    "auto_mode_hysteresis": 0.03
+    "auto_mode_hysteresis": 0.03,
+    "full_effect": [0.15, 0.85]
+  },
+  "mode_character": {
+    "eco":    {"throttle_exponent_factor": 1.35, "rpm_scale": 1.35, "shift_duration_factor": 1.25},
+    "normal": {"throttle_exponent_factor": 1.0, "rpm_scale": 1.0,  "shift_duration_factor": 1.0},
+    "sport":  {"throttle_exponent_factor": 0.6, "rpm_scale": 0.85, "shift_duration_factor": 0.5}
   }
 }

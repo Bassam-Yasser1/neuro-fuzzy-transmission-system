@@ -3,34 +3,34 @@
   "test": {
     "samples": 81000,
     "demand": {
-      "mae": 1.8754635403692765,
-      "mse": 7.783084519970604,
-      "rmse": 2.7898180083959963,
-      "r2": 0.9900989957672396
+      "mae": 1.9880570594278957,
+      "mse": 9.897714920372023,
+      "rmse": 3.1460634005645884,
+      "r2": 0.9886105589403252
     },
     "demand_heuristic_baseline": {
-      "mae": 2.504526499318852,
-      "mse": 24.202241273795302,
-      "rmse": 4.919577347069086,
-      "r2": 0.9692118860229157
+      "mae": 3.15661989933372,
+      "mse": 35.86519616294394,
+      "rmse": 5.988755810929674,
+      "r2": 0.9587294096589145
     },
     "demand_throttle_copy_baseline": {
-      "mae": 2.8359663159379673,
-      "mse": 33.35345260158561,
-      "rmse": 5.775244808801235,
-      "r2": 0.9575704626439391
+      "mae": 3.4386135954948998,
+      "mse": 44.46872317504819,
+      "rmse": 6.668487322852776,
+      "r2": 0.948829208996639
     },
     "style": {
-      "mae": 0.14646055348163095,
-      "mse": 0.04403881800895634,
-      "rmse": 0.20985427803348766,
-      "r2": 0.735767091946262
+      "mae": 0.15790061897738739,
+      "mse": 0.04919293636770019,
+      "rmse": 0.2217948068997563,
+      "r2": 0.7048423817937988
     },
-    "style_episode_accuracy": 0.9777777777777777,
+    "style_episode_accuracy": 0.9629629629629629,
     "style_episode_mean_by_class": {
-      "calm": 0.13468770011416534,
-      "normal": 0.5077667386141561,
-      "aggressive": 0.8640385721907675
+      "calm": 0.15844319959115705,
+      "normal": 0.48409911062357497,
+      "aggressive": 0.8554586940359251
     }
   },
   "personalization_demo": {
@@ -38,126 +38,114 @@
     "profiles": {
       "calm": {
         "learned_style_after_each_session": [
-          0.026724477369665173,
-          0.04966793354776425,
-          0.04032791151657864,
-          0.053126896991115204,
-          0.09661561800554487
+          0.022974630122386555,
+          0.108455548897761,
+          0.0849898768724606,
+          0.10112654448357135,
+          0.13586532306774918
         ]
       },
       "aggressive": {
         "learned_style_after_each_session": [
-          0.962518208877088,
-          0.9635796551811938,
-          0.9509811415549128,
-          0.9465280828776619,
-          0.9494005519808694
+          0.9469983715526379,
+          0.8085854319054857,
+          0.8515688411907641,
+          0.875084759033771,
+          0.8926819117129878
         ]
       }
     },
     "scenarios": {
       "gentle_acceleration": {
         "base model": {
-          "avg_rpm": 1380.439823685925,
-          "upshifts": 2,
+          "avg_rpm": 1655.4133726603711,
+          "upshifts": 4,
           "downshifts": 0,
-          "mean_upshift_rpm": 1937.457500979206,
-          "fuel_l_per_100km": 7.488898458686479,
-          "final_style": null
+          "mean_upshift_rpm": 1684.9125960612037,
+          "fuel_l_per_100km": 9.063161648358196
         },
         "calm driver's profile": {
-          "avg_rpm": 1363.7473702898533,
-          "upshifts": 2,
+          "avg_rpm": 1278.7525989099831,
+          "upshifts": 4,
           "downshifts": 0,
-          "mean_upshift_rpm": 1907.1689491923419,
-          "fuel_l_per_100km": 7.478579527774524,
-          "final_style": null
+          "mean_upshift_rpm": 1383.3152421852571,
+          "fuel_l_per_100km": 7.743258906560155
         },
         "aggressive driver's profile": {
-          "avg_rpm": 1512.975892391299,
-          "upshifts": 2,
+          "avg_rpm": 3496.041056983282,
+          "upshifts": 4,
           "downshifts": 0,
-          "mean_upshift_rpm": 2205.2881055905173,
-          "fuel_l_per_100km": 7.574262856681674,
-          "final_style": null
+          "mean_upshift_rpm": 4743.525290594691,
+          "fuel_l_per_100km": 12.505967117075151
         }
       },
       "aggressive_acceleration": {
         "base model": {
-          "avg_rpm": 2882.4364697248648,
+          "avg_rpm": 3487.5385788180906,
           "upshifts": 1,
           "downshifts": 1,
-          "mean_upshift_rpm": 4265.300135081935,
-          "fuel_l_per_100km": 12.537866757439433,
-          "final_style": null
+          "mean_upshift_rpm": 5098.004979783646,
+          "fuel_l_per_100km": 18.746171494174256
         },
         "calm driver's profile": {
-          "avg_rpm": 2878.956746041992,
+          "avg_rpm": 3480.0929496935228,
           "upshifts": 1,
           "downshifts": 1,
-          "mean_upshift_rpm": 4256.987316426197,
-          "fuel_l_per_100km": 12.527738504306733,
-          "final_style": null
+          "mean_upshift_rpm": 5097.696645187172,
+          "fuel_l_per_100km": 18.756920338783782
         },
         "aggressive driver's profile": {
-          "avg_rpm": 2890.740571167906,
-          "upshifts": 1,
-          "downshifts": 1,
-          "mean_upshift_rpm": 4285.028990259789,
-          "fuel_l_per_100km": 12.562181175138981,
-          "final_style": null
+          "avg_rpm": 3720.7915610745313,
+          "upshifts": 2,
+          "downshifts": 2,
+          "mean_upshift_rpm": 5096.445673199156,
+          "fuel_l_per_100km": 19.17979056104587
         }
       },
       "steady_cruise": {
         "base model": {
-          "avg_rpm": 1534.1559376329967,
+          "avg_rpm": 1539.6281787779383,
           "upshifts": 1,
           "downshifts": 0,
-          "mean_upshift_rpm": 2195.2405943709705,
-          "fuel_l_per_100km": 4.090101735160597,
-          "final_style": null
+          "mean_upshift_rpm": 2085.478564652422,
+          "fuel_l_per_100km": 4.044270266924359
         },
         "calm driver's profile": {
-          "avg_rpm": 1534.1559376329967,
+          "avg_rpm": 1539.8720201008355,
           "upshifts": 1,
           "downshifts": 0,
-          "mean_upshift_rpm": 2195.2405943709705,
-          "fuel_l_per_100km": 4.090101735160597,
-          "final_style": null
+          "mean_upshift_rpm": 2085.478564652422,
+          "fuel_l_per_100km": 4.040445391418462
         },
         "aggressive driver's profile": {
-          "avg_rpm": 2194.3212877261426,
+          "avg_rpm": 2092.6243740101404,
           "upshifts": 0,
           "downshifts": 0,
           "mean_upshift_rpm": null,
-          "fuel_l_per_100km": 4.41303387051849,
-          "final_style": null
+          "fuel_l_per_100km": 4.298604249992055
         }
       },
       "uphill_climb": {
         "base model": {
-          "avg_rpm": 2664.084174295679,
-          "upshifts": 1,
+          "avg_rpm": 3923.2802586470298,
+          "upshifts": 3,
           "downshifts": 0,
-          "mean_upshift_rpm": 4180.147362301195,
-          "fuel_l_per_100km": 20.417827929238573,
-          "final_style": null
+          "mean_upshift_rpm": 4763.38001719588,
+          "fuel_l_per_100km": 24.039545781857143
         },
         "calm driver's profile": {
-          "avg_rpm": 2621.940186317596,
-          "upshifts": 1,
+          "avg_rpm": 3979.444300609353,
+          "upshifts": 3,
           "downshifts": 0,
-          "mean_upshift_rpm": 4099.161607195404,
-          "fuel_l_per_100km": 20.39491111065635,
-          "final_style": null
+          "mean_upshift_rpm": 4730.785653221232,
+          "fuel_l_per_100km": 24.298152201039834
         },
         "aggressive driver's profile": {
-          "avg_rpm": 2707.9729029294244,
-          "upshifts": 1,
+          "avg_rpm": 4367.343993760595,
+          "upshifts": 3,
           "downshifts": 0,
-          "mean_upshift_rpm": 4266.564682253166,
-          "fuel_l_per_100km": 20.441152481375713,
-          "final_style": null
+          "mean_upshift_rpm": 5584.417845947646,
+          "fuel_l_per_100km": 24.239625029611563
         }
       }
     }
@@ -174,9 +162,9 @@
       1.0
     ],
     "anchor_lambda": 0.0,
-    "best_epoch": 151,
+    "best_epoch": 95,
     "stopped_early": true,
-    "epochs_run": 167,
-    "train_time_s": 890.8
+    "epochs_run": 111,
+    "train_time_s": 411.0
   }
 }
