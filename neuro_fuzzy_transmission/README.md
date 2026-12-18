@@ -21,9 +21,10 @@ uses that estimate plus vehicle conditions to decide upshift / maintain / downsh
 | B+ | - | Per-profile learning: each driver profile fine-tunes its own copy of the NN after every drive | **done** |
 
 The demand estimator is the trained network (`config/hybrid.json` -> `estimator.type = "neural_network"`,
-model in `data/models/demand_nn.json`) in the **Adaptive** mode. In the fixed Eco / Normal / Sport modes the game
-uses no network: the demand comes from the pedals (see "Adaptive driving mode"). If the model file is missing,
-Adaptive also falls back to the pedal formula, with a warning; results produced that way are development-only.
+model in `data/models/demand_nn.json`) in **all four modes**. The fixed Eco / Normal / Sport modes use the shared
+base network for the demand only (style bias off), so they behave the same for every driver; **Adaptive** uses the
+active profile's own network, demand and style (see "Adaptive driving mode"). If the model file is missing, every
+mode falls back to the pedal formula, with a warning; results produced that way are development-only.
 
 > **Beyond the specification.** The specification says the NN must not learn an individual driver, must not be
 > updated between attempts, and that there are no user profiles. This project deliberately goes further: every
@@ -439,14 +440,15 @@ The driver picks one of four modes on the Pre-Drive Setup screen:
 
 | | Eco / Normal / Sport | Adaptive (session mode `"auto"`) |
 |---|---|---|
-| Demand (fuzzy input 1) | **no network**: straight from the pedals, `(throttle + 0.25 * max(throttle rate, 0)) * (1 - brake/100)` | the **profile's own network** |
+| Demand (fuzzy input 1) | the **shared base network** (same for every driver) | the **profile's own network** |
 | Mode bias | the selected preset (+15 / 0 / -15) | from the driver's learned style (below) |
 | Style bias during the drive | **off** (pure preset) | decides the mode |
 | Network learns after the drive | yes | yes |
 
-So a fixed mode is driven only by the selected mode and the current conditions (pedals, RPM, load, gradient,
-brake) and behaves the same whoever drives it; Adaptive is the only mode that uses a neural network while driving,
-and the only one in which the car follows one driver. The dashboard labels the demand "(pedals)" or "(NN est.)".
+So a fixed mode is driven only by the selected mode, the current conditions (pedals, RPM, load, gradient, brake)
+and the shared base network's demand estimate, and behaves the same whoever drives it; Adaptive is the only mode
+that uses a profile's personal network and its learned style, and the only one in which the car follows one driver.
+The dashboard labels the demand "(NN est.)", or "(pedals)" when the heuristic fallback is in use.
 After every drive, whichever mode was used, the profile's network still learns from it (and the results screen
 shows this drive's style score, measured after the drive). (The controller can still add the style nudge to a fixed mode, as described above; the offline per-profile
 demo uses that, the game does not.) In Adaptive the profile's network chooses between Eco / Normal / Sport itself:
@@ -562,10 +564,13 @@ smallest weight because it also depends on the car's mode: the same driver score
    near 3,600 RPM.
 2. **Standstill rule.** Below the standstill speed (5 km/h) with the engine running, the safety
    layer selects 1st gear directly. This is a safety rule, not a fuzzy decision.
-3. **Pedal estimator.** A heuristic with the same interface (`predict(features) -> 0..100`) gives the demand in
-   the fixed Eco / Normal / Sport game modes (team decision: no neural network in fixed modes), and in Adaptive
-   only when no trained model file exists. The automated evaluation (`run_automated_evaluation.py`) and the
-   NN evaluation still run the fixed modes with the trained network.
+3. **Network demand in every mode.** All four game modes take the demand from the trained network. Eco / Normal /
+   Sport use the shared base model with the style bias off (`use_style=False`), so they are the same for every
+   driver; Adaptive uses the active profile's own network together with its learned style. The pedal heuristic
+   (same interface, `predict(features) -> 0..100`, demand
+   `(throttle + 0.25 * max(throttle rate, 0)) * (1 - brake/100)`) is only a fallback when no trained model file
+   exists. The automated evaluation (`run_automated_evaluation.py`) runs the same way: network demand, style only
+   in `"auto"`.
 4. **Training-data gearbox.** The offline data generator drives the real vehicle with the hybrid controller
    using the heuristic estimator (it cannot use the NN before the NN exists). It is not a game mode.
 5. **Audio.** The engine sound is a real-time simulated V8 played through exhaust impulse responses from engine-sim

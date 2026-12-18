@@ -19,7 +19,7 @@ from src.app.scenes import MainMenuScene, ProfilesScene, ResultsScene, SettingsS
 from src.app.session import DrivingSession, SessionSetup
 from src.audio.engine_audio import AudioManager
 from src.hybrid.controller import mode_for_style
-from src.hybrid.estimators import (DemandEstimator, HeuristicDemandEstimator, NeuralDemandEstimator, create_estimator,
+from src.hybrid.estimators import (DemandEstimator, NeuralDemandEstimator, create_estimator,
                                    resolve_model_path)
 from src.neural_network.model import NeuralNetwork, try_load
 from src.neural_network.personalization import LearningWorker, delete_profile_data, load_profile_model
@@ -134,19 +134,20 @@ class App:
         return mode_for_style(style, self.hybrid_cfg.style.auto_mode_thresholds)
 
     def session_estimator(self, mode: str = AUTO_MODE) -> DemandEstimator:
-        """Estimator for the next drive.
+        """Estimator for the next drive - every mode uses the trained network for the demand.
 
+        * Eco / Normal / Sport: the SHARED base network, never a profile's personal copy, so the fixed
+          modes behave the same for every driver.  The session runs them with ``use_style=False``, so
+          the network only supplies the demand and the learned style bias stays off.
         * Adaptive (``"auto"``): the active profile's personal network (a copy of the base model until
-          the profile has been trained) - the car follows this driver.
-        * Eco / Normal / Sport: no neural network at all - the demand comes straight from the pedals
-          (throttle position, how fast it is pressed, brake), so the selected mode and the current
-          conditions alone drive the fuzzy controller.
-        * The pedal estimator as well when no trained model exists.
+          the profile has been trained), demand and style - the car follows this driver.
+        * When no trained model exists, every mode falls back to the pedal-based heuristic estimator
+          (with a warning), so the game stays playable.
         """
-        if mode != AUTO_MODE:
-            return HeuristicDemandEstimator(self.hybrid_cfg.heuristic_rate_gain)
         if self.base_model is None:
             return create_estimator(self.hybrid_cfg, allow_fallback=True)
+        if mode != AUTO_MODE:
+            return NeuralDemandEstimator(self.base_model)
         p = self.profiles.active
         model = load_profile_model(p.id, self.base_model, self.profile_models_dir) if p is not None else None
         return NeuralDemandEstimator(model if model is not None else self.base_model)

@@ -3,7 +3,9 @@ Pygame application (run headless with SDL's dummy video/audio drivers)."""
 import os
 import tempfile
 import time
+import dataclasses
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -22,7 +24,7 @@ from src.audio.engine_synth import EngineInput, EngineSynth, render_to_array
 from src.audio.engine_v8 import V8Engine
 from src.audio.render_process import V8Process
 from src.utils import paths
-from src.hybrid.estimators import HeuristicDemandEstimator
+from src.hybrid.estimators import HeuristicDemandEstimator, NeuralDemandEstimator
 from src.simulation.engine import IgnitionState
 from src.ui.units import format_duration, format_speed, kmh_to_unit
 from src.utils.config import AppConfig, UserSettings, load_app_config, load_vehicle_config, save_app_config
@@ -645,9 +647,12 @@ class ApplicationFlowTests(unittest.TestCase):
         self.assertTrue((app.profile_models_dir / p.id / "model.json").exists())
         est2 = app.session_estimator()
         self.assertAlmostEqual(est2.learned_style, p.learning.style, places=3)
-        fixed = app.session_estimator("sport")               # fixed modes: no network, pedals + mode only
-        self.assertIsInstance(fixed, HeuristicDemandEstimator)
-        self.assertIsNone(getattr(fixed, "model", None))
+        fixed = app.session_estimator("sport")               # fixed modes: the SHARED base network
+        self.assertIsInstance(fixed, NeuralDemandEstimator)
+        self.assertIs(fixed.model, app.base_model)            # not the profile's personal copy
+        self.assertIsNone(fixed.learned_style)
+        for m in ("eco", "normal"):
+            self.assertIs(app.session_estimator(m).model, app.base_model)
         fs = DrivingSession(SessionSetup("city", "sport", 2, seed=1), app.vehicle_cfg, app.hybrid_cfg, estimator=fixed)
         fs.ignition_on()
         for _ in range(60 * 3):
@@ -665,6 +670,26 @@ class ApplicationFlowTests(unittest.TestCase):
         app.step_frame(1 / 60, [])
         app.delete_profile(p.id)
         self.assertFalse((app.profile_models_dir / p.id).exists())
+
+    def test_fixed_modes_fall_back_to_heuristic_without_model(self):
+        """No trained model file: every mode (fixed and Adaptive) drives with the pedal heuristic."""
+        from src.app.application import App
+        from src.utils.config import load_hybrid_config
+        missing = Path(self._profiles_dir.name) / "no_such_model.json"
+        cfg = dataclasses.replace(load_hybrid_config(), estimator_type="neural_network", model_path=str(missing))
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch("src.app.application.load_hybrid_config", return_value=cfg):
+            app = App(headless=True, audio=False, profiles=ProfileStore.load(Path(d) / "profiles.json"),
+                      profile_models_dir=Path(d) / "models")
+            try:
+                self.assertIsNone(app.base_model)
+                self.assertFalse(app.uses_neural_network)
+                for m in ("eco", "normal", "sport", "auto"):
+                    with self.assertLogs("src.hybrid.estimators", level="WARNING"):
+                        est = app.session_estimator(m)
+                    self.assertIsInstance(est, HeuristicDemandEstimator)
+            finally:
+                app.learning.shutdown(wait=True)   # not app.shutdown(): pygame.quit() would break the shared App
 
     def test_timer_expiry_opens_results_and_pause_menu_reset_works(self):
         app = self.app

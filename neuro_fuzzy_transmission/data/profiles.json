@@ -6,19 +6,19 @@
       "name": "aggressive",
       "created": "2026-12-17T17:18:34",
       "road": "city",
-      "mode": "normal",
+      "mode": "auto",
       "duration_min": 1,
       "stats": {
-        "sessions": 503,
-        "distance_km": 743.2041,
-        "fuel_l": 155.1512,
-        "drive_time_s": 30260.03
+        "sessions": 504,
+        "distance_km": 745.2486,
+        "fuel_l": 155.5639,
+        "drive_time_s": 30320.03
       },
       "learning": {
-        "style": 0.98,
-        "sessions": 502,
-        "samples": 13746,
-        "last_trained": "2026-12-18T01:51:19"
+        "style": 0.9828,
+        "sessions": 503,
+        "samples": 13540,
+        "last_trained": "2026-12-18T13:23:24"
       }
     },
     {

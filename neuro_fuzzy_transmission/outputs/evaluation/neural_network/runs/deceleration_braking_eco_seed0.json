@@ -1,0 +1,166 @@
+{
+  "meta": {
+    "scenario": "deceleration_braking",
+    "title": "Deceleration / braking",
+    "description": "Cruise at 100 km/h, release the throttle, then brake 20 %, coast, 50 %, 80 % to a stop.",
+    "tests": "Upshifts are suppressed while braking; the car decelerates without engine braking.",
+    "mode": "eco",
+    "seed": 0,
+    "throttle_noise_pct": 1.0,
+    "duration_s": 45.0,
+    "gradient_deg": 0.0,
+    "initial_speed_kmh": 100.0,
+    "initial_gear": 5,
+    "scenario_parameters": {
+      "cruise_kmh": 100,
+      "brake_schedule": "5-10s:20%, 13-19s:50%, 19s+:80%",
+      "initial_gear": 5
+    },
+    "estimator": "neural_network",
+    "development_only": false,
+    "physics_hz": 60,
+    "telemetry_rate_hz": 20
+  },
+  "metrics": {
+    "elapsed_s": 44.99999999999873,
+    "distance_km": 0.36565370957689725,
+    "fuel_used_l": 0.020149207710810666,
+    "l_per_100km": 5.510461724598824,
+    "avg_speed_kmh": 29.178244014881546,
+    "max_speed_kmh": 102.74408224185586,
+    "avg_rpm": 1293.0389808209532,
+    "max_rpm": 2631.4482034059415,
+    "total_shifts": 4,
+    "upshifts": 0,
+    "downshifts": 4,
+    "standstill_resets": 0,
+    "direction_reversals": 0,
+    "shift_hunting_events": 0,
+    "rapid_repeated_shifts": 3,
+    "requested_upshifts": 445,
+    "requested_downshifts": 1914,
+    "rejected_shift_requests": 2,
+    "rejected_by_reason": {
+      "cooldown": 2
+    },
+    "time_near_rpm_limit_s": 0.0,
+    "rpm_limit_violation_episodes": 0,
+    "rpm_limit_violation_time_s": 0.0,
+    "time_in_range_pct": 94.57142857142897,
+    "upshifts_under_heavy_uphill_load": 0,
+    "upshifts_while_braking": 0,
+    "final_gear": 1,
+    "mean_demand_pct": 3.3848457100564806,
+    "response_time_s": null,
+    "response_met": null
+  },
+  "accepted_shifts": [
+    {
+      "time_s": 13.36666666666691,
+      "from_gear": 5,
+      "to_gear": 4,
+      "direction": -1,
+      "reason": "accepted",
+      "score": -24.572557471264368,
+      "demand_pct": 0.000611336747720917,
+      "engine_rpm": 1621.346562214261,
+      "speed_kmh": 63.06893470878357,
+      "engine_load_pct": 0.0,
+      "gradient_deg": 0.0,
+      "brake_pct": 50.0,
+      "throttle_pct": 0.0
+    },
+    {
+      "time_s": 14.56666666666697,
+      "from_gear": 4,
+      "to_gear": 3,
+      "direction": -1,
+      "reason": "accepted",
+      "score": -24.572557471264368,
+      "demand_pct": 0.0008662605669238241,
+      "engine_rpm": 1609.57859583658,
+      "speed_kmh": 46.073278564060814,
+      "engine_load_pct": 0.0,
+      "gradient_deg": 0.0,
+      "brake_pct": 50.0,
+      "throttle_pct": 0.0
+    },
+    {
+      "time_s": 15.76666666666703,
+      "from_gear": 3,
+      "to_gear": 2,
+      "direction": -1,
+      "reason": "accepted",
+      "score": -24.572557471264368,
+      "demand_pct": 0.0012128991668228831,
+      "engine_rpm": 1401.215450418679,
+      "speed_kmh": 29.226649125176973,
+      "engine_load_pct": 0.0,
+      "gradient_deg": 0.0,
+      "brake_pct": 50.0,
+      "throttle_pct": 0.0
+    },
+    {
+      "time_s": 16.966666666666985,
+      "from_gear": 2,
+      "to_gear": 1,
+      "direction": -1,
+      "reason": "accepted",
+      "score": -24.572557471264368,
+      "demand_pct": 0.0016917028603305546,
+      "engine_rpm": 836.8006353510214,
+      "speed_kmh": 12.474009007813585,
+      "engine_load_pct": 0.0,
+      "gradient_deg": 0.0,
+      "brake_pct": 50.0,
+      "throttle_pct": 0.0
+    }
+  ],
+  "rejected_requests": [
+    {
+      "time_s": 15.483333333333682,
+      "request": "downshift",
+      "current_gear": 3,
+      "target_gear": 2,
+      "reason": "cooldown",
+      "score": -24.572557471264368,
+      "projected_rpm": 2186.0532566689894
+    },
+    {
+      "time_s": 16.333333333333687,
+      "request": "downshift",
+      "current_gear": 2,
+      "target_gear": 1,
+      "reason": "cooldown",
+      "score": -24.572557471264368,
+      "projected_rpm": 2182.814891928331
+    }
+  ],
+  "safety_stats": {
+    "accepted_upshifts": 0,
+    "accepted_downshifts": 4,
+    "standstill_resets": 0,
+    "requested_upshifts": 445,
+    "requested_downshifts": 1914,
+    "rejected_total": 2,
+    "rejected_by_reason": {
+      "cooldown": 2
+    },
+    "rejected_steps": 55,
+    "ignored_by_reason": {
+      "gear_limit": 2096,
+      "downshift_deferred": 87,
+      "shift_in_progress": 117
+    }
+  },
+  "counters": {
+    "elapsed_s": 44.99999999999873,
+    "running_time_s": 44.99999999999873,
+    "near_limit_time_s": 0.0,
+    "rpm_violation_time_s": 0.0,
+    "rpm_violation_steps": 0,
+    "rpm_violation_episodes": 0,
+    "max_rpm": 2631.4482034059415,
+    "physics_steps": 2700
+  }
+}

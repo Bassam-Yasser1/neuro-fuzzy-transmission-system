@@ -53,7 +53,8 @@ def run_scenario(scenario: Scenario, mode: str, seed: int = 0, *, vehicle_cfg: O
     cfg = vehicle_cfg or load_vehicle_config()
     hybrid_cfg = load_hybrid_config()
     vehicle = Vehicle(cfg, ConstantGradientRoad(scenario.gradient_deg))
-    controller = HybridController(cfg, hybrid_cfg, estimator=estimator, mode=mode)
+    controller = HybridController(cfg, hybrid_cfg, estimator=estimator, mode=mode,
+                                  use_style=(mode == "auto"))
     estimator_type = hybrid_cfg.estimator_type if estimator is None else type(estimator).__name__
     meta = {
         "scenario": scenario.name, "title": scenario.title, "description": scenario.description,
