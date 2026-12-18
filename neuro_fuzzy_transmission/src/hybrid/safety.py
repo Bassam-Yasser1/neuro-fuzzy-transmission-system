@@ -56,7 +56,7 @@ ACCEPTED = "accepted"
 STANDSTILL_RESET = "standstill_reset"
 TRANSMISSION_REFUSED = "transmission_refused"
 
-
+# another validation on the decision
 @dataclass(frozen=True)
 class ShiftDecision:
     time_s: float

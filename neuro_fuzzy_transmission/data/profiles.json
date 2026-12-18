@@ -5,20 +5,20 @@
       "id": "872de2aa5181",
       "name": "aggressive",
       "created": "2026-12-17T17:18:34",
-      "road": "city",
+      "road": "mountain",
       "mode": "auto",
       "duration_min": 1,
       "stats": {
-        "sessions": 504,
-        "distance_km": 745.2486,
-        "fuel_l": 155.5639,
-        "drive_time_s": 30320.03
+        "sessions": 516,
+        "distance_km": 746.4231,
+        "fuel_l": 155.794,
+        "drive_time_s": 30933.92
       },
       "learning": {
-        "style": 0.9828,
-        "sessions": 503,
-        "samples": 13540,
-        "last_trained": "2026-12-18T13:23:24"
+        "style": 0.9615,
+        "sessions": 504,
+        "samples": 13063,
+        "last_trained": "2026-12-18T21:27:52"
       }
     },
     {
@@ -49,16 +49,36 @@
       "mode": "auto",
       "duration_min": 5,
       "stats": {
-        "sessions": 500,
-        "distance_km": 293.5656,
-        "fuel_l": 25.1153,
-        "drive_time_s": 30000.0
+        "sessions": 501,
+        "distance_km": 294.9396,
+        "fuel_l": 25.3968,
+        "drive_time_s": 30039.55
       },
       "learning": {
-        "style": 0.0472,
-        "sessions": 500,
-        "samples": 11729,
-        "last_trained": "2026-12-17T18:46:13"
+        "style": 0.1072,
+        "sessions": 501,
+        "samples": 11294,
+        "last_trained": "2026-12-18T21:09:21"
+      }
+    },
+    {
+      "id": "689501067698",
+      "name": "Bassam",
+      "created": "2026-12-18T20:47:06",
+      "road": "city",
+      "mode": "auto",
+      "duration_min": 5,
+      "stats": {
+        "sessions": 0,
+        "distance_km": 0.0,
+        "fuel_l": 0.0,
+        "drive_time_s": 0.0
+      },
+      "learning": {
+        "style": null,
+        "sessions": 0,
+        "samples": 0,
+        "last_trained": ""
       }
     }
   ]

@@ -137,9 +137,13 @@ class HybridOutput:
 
 
 class HybridController:
-    def __init__(self, vehicle_config: VehicleConfig, hybrid_config: Optional[HybridConfig] = None,
-                 fuzzy: Optional[FuzzyController] = None, estimator: Optional[DemandEstimator] = None,
-                 mode: str = "normal", keep_fuzzy_detail: bool = False, use_style: bool = True) -> None:
+    def __init__(self, vehicle_config: VehicleConfig,
+                 hybrid_config: Optional[HybridConfig] = None,
+                 fuzzy: Optional[FuzzyController] = None,
+                 estimator: Optional[DemandEstimator] = None,
+                 mode: str = "normal",
+                 keep_fuzzy_detail: bool = False,
+                 use_style: bool = True) -> None:
         self.hybrid_config = hybrid_config or load_hybrid_config()
         if mode not in SESSION_MODES:
             raise ValueError(f"unknown driving mode {mode!r}; expected one of {SESSION_MODES}")
@@ -221,28 +225,43 @@ class HybridController:
 
     def control(self, vehicle: Vehicle, throttle_pct: float, brake_pct: float) -> HybridOutput:
         state = vehicle.state
+
+#       extracting the features
         features = self.extractor.extract(state, throttle_pct, brake_pct, vehicle.dt)
+
+#       NN Activation
         if self._has_style:
             demand, raw_style = self.estimator.predict_full(features)
             self._update_style(raw_style, state, throttle_pct, brake_pct, vehicle.dt)
             self.active_mode = self._pick_mode(self.active_mode)
         else:
             demand = float(self.estimator.predict(features))
+
+#       Driving Character
         style_bias = self.style_bias
         character = self.character
+
         vehicle.set_character(character.throttle_exponent_factor, character.shift_duration_factor)
         braking = brake_pct > vehicle.cfg.brakes.torque_cut_brake_percent
+
+#       setting the rpm rules according to the mode
         rule_rpm = state.engine_rpm * rule_rpm_scale(character.rpm_scale, demand, state.road_gradient_deg, braking)
 
-        if state.ignition is IgnitionState.RUNNING:
-            detail = self.fuzzy.evaluate_detailed(
-                driver_demand=demand, engine_rpm=rule_rpm, engine_load=state.engine_load_pct,
-                road_gradient=state.road_gradient_deg, brake_pressure=brake_pct, extra_bias=style_bias)
+        if state.ignition is IgnitionState.RUNNING: # the engine is running
+#           running the fuzzy controller
+            detail = self.fuzzy.evaluate_detailed( # 6 inputs of the fuzzy controller
+                driver_demand=demand,
+                engine_rpm=rule_rpm,
+                engine_load=state.engine_load_pct,
+                road_gradient=state.road_gradient_deg,
+                brake_pressure=brake_pct,
+                extra_bias=style_bias)
             score, request = detail.score, detail.action
-        else:                                   # engine OFF/STARTING: nothing to decide
+        else: # engine is off                                   
             detail, score, request = None, 0.0, ShiftRequest.MAINTAIN
 
-        decision = self.safety.decide(request, state, score)
+#       make the decision
+        decision = self.safety.decide(request, state, score) # safety layer
         applied = None
         if decision.shift:
             applied = vehicle.request_shift(decision.target_gear, decision.bypass_cooldown)

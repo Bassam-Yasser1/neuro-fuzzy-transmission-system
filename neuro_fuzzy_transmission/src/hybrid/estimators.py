@@ -24,11 +24,13 @@ from src.utils.log import get_logger
 
 log = get_logger(__name__)
 
-
+# interface for the Estimator with a "predict" function
+# to depend on abstraction
+# both HeuristicDemandEstimator and NeuralDemandEstimator implement it
 class DemandEstimator(Protocol):
     def predict(self, features: np.ndarray) -> float: ...
 
-
+# fallback, generation of dataset, comparisons for eval of nn
 class HeuristicDemandEstimator:
     """Placeholder: throttle position plus a boost while the pedal is being pushed down,
     scaled down by brake pressure.
@@ -36,15 +38,22 @@ class HeuristicDemandEstimator:
         demand = clip((throttle + rate_gain * max(throttle_rate, 0)) * (1 - brake / 100), 0, 100)
     """
 
+#   rate_gain is the the effectivness of throttle_rate on the demand
+#   default value for rate_gain = 0.25
     def __init__(self, rate_gain: float = 0.25) -> None:
         self.rate_gain = float(rate_gain)
 
+#   predict only depend on 3 features: throttle, throttle_rate, brake
     def predict(self, features: np.ndarray) -> float:
         f = np.asarray(features, dtype=float)
         if f.shape != (6,):
             raise ValueError(f"expected 6 features, got shape {f.shape}")
         throttle, rate, brake = f[0], f[1], f[4]
+
+#       apply demand calculations
         demand = (throttle + self.rate_gain * max(rate, 0.0)) * (1.0 - brake / 100.0)
+
+#       return demand value 
         return float(min(max(demand, 0.0), 100.0))
 
 
@@ -57,22 +66,29 @@ class NeuralDemandEstimator:
         self.learned_style = md.get("learned_style")         # profile models only
         self.profile_id = md.get("profile_id")
 
+#   depends on the full 6 features
     def predict_full(self, features: np.ndarray) -> Tuple[float, float]:
         f = np.asarray(features, dtype=float)
         if f.shape != (6,):
             raise ValueError(f"expected 6 features, got shape {f.shape}")
+
+#       call the nn to get the prediction
         demand, style = self.model.predict(f)
+
+#       return the prediction: demand (0 - 100), style (0 - 1)
         return float(min(max(demand, 0.0), 100.0)), float(min(max(style, 0.0), 1.0))
 
+#   this method calls predict_full and only gets the demand 
+#   to implement the interface we need to have this method
     def predict(self, features: np.ndarray) -> float:
         return self.predict_full(features)[0]
 
-
+# get the model path to use it to predict
 def resolve_model_path(config: HybridConfig) -> Path:
     p = Path(config.model_path)
     return p if p.is_absolute() else paths.PROJECT_ROOT / p
 
-
+# handle the estimation and allows the fallback in case of not finding a model
 def create_estimator(config: Optional[HybridConfig] = None, allow_fallback: bool = False) -> DemandEstimator:
     """Estimator selected by ``estimator.type``.
 

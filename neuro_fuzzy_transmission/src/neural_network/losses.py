@@ -13,7 +13,7 @@ def mse(pred: np.ndarray, target: np.ndarray, weights: Optional[np.ndarray] = No
         err2 = err2 * weights / np.mean(weights)
     return float(np.mean(err2))
 
-
+# derivative of the loss of the prediction
 def mse_grad(pred: np.ndarray, target: np.ndarray, weights: Optional[np.ndarray] = None) -> np.ndarray:
     """dL/dpred for :func:`mse` (same shape as ``pred``)."""
     g = 2.0 * (pred - target) / pred.size

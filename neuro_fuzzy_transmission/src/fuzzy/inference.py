@@ -33,7 +33,7 @@ class ShiftRequest(IntEnum):
     MAINTAIN = 0
     UPSHIFT = 1
 
-
+# holds the output of the inference
 @dataclass
 class FuzzyResult:
     score: float                      # final shift score incl. mode bias, -100..100
@@ -82,6 +82,7 @@ class FuzzyController:
         return ShiftRequest.MAINTAIN
 
     # -------------------------------------------------------------- inference
+    # cleans the data before the fuzzification
     def _clean_inputs(self, values: Dict[str, float]) -> Dict[str, float]:
         cleaned = {}
         for name in FUZZY_INPUT_NAMES:
@@ -92,10 +93,12 @@ class FuzzyController:
             cleaned[name] = min(max(float(v), var.lower), var.upper)
         return cleaned
 
+
     def fuzzify(self, inputs: Dict[str, float]) -> Dict[str, Dict[str, float]]:
         return {name: {t: mf.degree(inputs[name]) for t, mf in terms.items()}
                 for name, terms in self._mf.items()}
 
+#   for mamdani inference and min, max, ....
     def _rule_strength(self, rule: Rule, memberships: Dict[str, Dict[str, float]]) -> float:
         strength = 1.0
         for c in rule.conditions:
@@ -103,16 +106,22 @@ class FuzzyController:
             strength = min(strength, 1.0 - mu if c.negated else mu)
         return strength
 
+
     def evaluate_detailed(self, driver_demand: float, engine_rpm: float, engine_load: float,
                           road_gradient: float, brake_pressure: float,
                           driving_mode: Optional[str] = None, extra_bias: float = 0.0) -> FuzzyResult:
+#       selects the mode
         mode = self.mode if driving_mode is None else driving_mode
         if mode not in DRIVING_MODES:
             raise ValueError(f"unknown driving mode {mode!r}; expected one of {DRIVING_MODES}")
+
+#       gets the inputs
         inputs = self._clean_inputs({
             "driver_demand": driver_demand, "engine_rpm": engine_rpm, "engine_load": engine_load,
             "road_gradient": road_gradient, "brake_pressure": brake_pressure,
         })
+
+#       applies the fuzzification
         memberships = self.fuzzify(inputs)
 
         firing = {r.rule_id: self._rule_strength(r, memberships) for r in self.rules}
