@@ -41,7 +41,7 @@ def _window_sum(x: np.ndarray, half: int) -> np.ndarray:
     hi = np.clip(i + half + 1, 0, n)
     return c[hi] - c[lo]
 
-
+# look at the behavior of the driver in the next second
 def hindsight_demand(F: np.ndarray, dt: float, horizon_s: float = 1.0) -> np.ndarray:
     """Demand label (0..100) per sample from the throttle over the next ``horizon_s`` seconds."""
     F = np.asarray(F, float)
@@ -58,7 +58,7 @@ def hindsight_demand(F: np.ndarray, dt: float, horizon_s: float = 1.0) -> np.nda
     demand[braking] = 0.0
     return np.clip(demand, 0.0, 100.0)
 
-
+# it is computed from some inputs from the driver behavior
 def style_components(F: np.ndarray, dt: float, window_s: float = 10.0,
                      min_active_fraction: float = 0.3) -> Tuple[np.ndarray, np.ndarray]:
     """(n, 4) rolling driver habits, each 0..1 in ``STYLE_COMPONENTS`` order, and a validity mask.
@@ -90,7 +90,7 @@ def style_components(F: np.ndarray, dt: float, window_s: float = 10.0,
     valid = n_act / n_all >= min_active_fraction
     return np.clip(np.column_stack([rate_m, thr_m, acc_m, brk_m]), 0.0, 1.0), valid
 
-
+# calibration to put it in (0-1)
 def style_index_raw(F: np.ndarray, dt: float, window_s: float = 10.0,
                     min_active_fraction: float = 0.3) -> Tuple[np.ndarray, np.ndarray]:
     """Raw (uncalibrated) rolling aggressiveness index and a validity mask."""

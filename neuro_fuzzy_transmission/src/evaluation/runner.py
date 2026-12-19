@@ -41,6 +41,8 @@ MODES = ("eco", "normal", "sport")
 DEV_WARNING = ("DEVELOPMENT ONLY: produced with the placeholder heuristic demand estimator. "
                "Do not report these numbers as Neuro-Fuzzy results.")
 
+#   evaluating the whole system by making simulation on different scenarios
+#   evaluate whether the nn gives proper outputs
 
 def run_name(scenario: str, mode: str, seed: int) -> str:
     return f"{scenario}_{mode}_seed{seed}"
@@ -66,6 +68,8 @@ def run_scenario(scenario: Scenario, mode: str, seed: int = 0, *, vehicle_cfg: O
         "physics_hz": cfg.simulation.physics_hz, "telemetry_rate_hz": cfg.simulation.telemetry_rate_hz,
     }
     recorder = SessionRecorder(cfg, near_limit_fraction=settings.near_limit_fraction, meta=meta)
+
+#   result of the simulation
     result = run_session(vehicle, controller, scenario.make_driver(seed, noise_pct), scenario.duration_s,
                          recorder, initial_speed_kmh=scenario.initial_speed_kmh,
                          initial_gear=scenario.initial_gear, engine_running=True)

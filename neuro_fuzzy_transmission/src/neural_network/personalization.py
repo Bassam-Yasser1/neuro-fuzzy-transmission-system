@@ -39,6 +39,7 @@ log = get_logger(__name__)
 MODEL_FILE = "model.json"
 REPLAY_FILE = "replay.npz"
 
+# get the profile of the user
 
 def profile_dir(profile_id: str, root: Optional[Path] = None) -> Path:
     if not profile_id or any(c in profile_id for c in "/\\.:"):
@@ -96,6 +97,7 @@ class SessionSamples:
     style: np.ndarray      # (n,) 0..1
     active_s: float        # seconds of active driving in the session
 
+# prepare a session for the training
 
 def prepare_session(F: np.ndarray, dt: float, calibration: Dict, fallback_style: float,
                     cfg: NNPersonalization) -> Optional[SessionSamples]:
@@ -156,6 +158,8 @@ def needs_rebase(profile_id: str, base: NeuralNetwork, root: Optional[Path] = No
         return False
     return bool(load_profile_model(profile_id, base, root).metadata.get("outdated"))
 
+# make it count on the training data and not rely only on the last sessions' data 
+# fine tuning
 
 def fine_tune_profile(profile_id: str, base: NeuralNetwork, samples: Optional[SessionSamples],
                       cfg: NNPersonalization, root: Optional[Path] = None, seed: int = 0) -> LearningResult:
@@ -209,7 +213,7 @@ def fine_tune_profile(profile_id: str, base: NeuralNetwork, samples: Optional[Se
                           None if samples is None else float(np.mean(samples.style)),
                           loss_before, loss_after, "trained", model.metadata["last_trained"])
 
-
+# runs learning process in the background 
 class LearningWorker:
     """Runs fine-tuning jobs one at a time in a background thread."""
 

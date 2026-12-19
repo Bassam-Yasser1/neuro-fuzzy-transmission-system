@@ -27,6 +27,8 @@ HCFG = load_hybrid_config()
 PCFG = load_nn_config().personalization
 CAL = {"raw": [0.1, 0.2, 0.4], "style": [0.0, 0.5, 1.0]}
 
+# performes unit testing for the nn
+
 
 def drive(kind: str, seconds: float = 60.0, dt: float = 1 / 60) -> np.ndarray:
     """Synthetic 60 Hz feature log of a calm or an aggressive driver (repeated pedal cycles)."""
@@ -53,7 +55,7 @@ def tiny_base(seed: int = 0) -> NeuralNetwork:
     m.metadata = {"kind": "base", "style_calibration": CAL}
     return m
 
-
+# mathematical unit tests
 class ActivationAndLossTests(unittest.TestCase):
     def test_derivatives_match_finite_differences(self):
         z = np.linspace(-4, 4, 41) + 0.013          # avoid the ReLU kink at exactly 0
@@ -76,7 +78,7 @@ class ActivationAndLossTests(unittest.TestCase):
         dp[2, 1] = h
         self.assertAlmostEqual((mse(p + dp, t) - mse(p - dp, t)) / (2 * h), g[2, 1], places=6)
 
-
+# model tests
 class NetworkTests(unittest.TestCase):
     def test_backprop_matches_numerical_gradient(self):
         m = NeuralNetwork((6, 5, 4, 2), seed=3)
@@ -126,7 +128,7 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(out.shape, (2,))
         self.assertTrue(0 <= out[0] <= 100 and 0 <= out[1] <= 1)
 
-
+# label tests
 class LabelTests(unittest.TestCase):
     def test_hindsight_demand_anticipates_the_throttle(self):
         F = np.zeros((300, 6))
@@ -163,7 +165,7 @@ class LabelTests(unittest.TestCase):
         self.assertTrue(np.allclose(style, 0.37))
         self.assertFalse(active.any())
 
-
+# datasets tests
 class DatasetTests(unittest.TestCase):
     def test_scripted_driver_is_deterministic(self):
         a = ScriptedDriver("normal", np.random.default_rng(5))
@@ -188,7 +190,7 @@ class DatasetTests(unittest.TestCase):
         for c in range(3):
             self.assertEqual(len(np.unique(episode[tr & (cls == c)])), 14)
 
-
+# config tests
 class ConfigTests(unittest.TestCase):
     def test_nn_config_is_strict(self):
         import json
@@ -204,7 +206,7 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError):
             parse_nn_config(bad)
 
-
+# personalization tests
 class PersonalizationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -284,7 +286,7 @@ class PersonalizationTests(unittest.TestCase):
         self.assertIsNone(w.submit("x", drive("calm"), 1 / 60, 0.5))
         w.shutdown()
 
-
+# integration tests
 class StyleControllerTests(unittest.TestCase):
     def _run(self, estimator, steps=600, throttle=60.0, mode="normal"):
         v = Vehicle(VCFG, ConstantGradientRoad(0.0))

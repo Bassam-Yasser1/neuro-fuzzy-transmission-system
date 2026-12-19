@@ -25,6 +25,7 @@ def _event(t, direction, reason="accepted", gradient=0.0, load=0.0, brake=0.0):
                       score=0.0, demand_pct=0.0, engine_rpm=3000.0, speed_kmh=50.0, engine_load_pct=load,
                       gradient_deg=gradient, brake_pct=brake, throttle_pct=0.0)
 
+# verifies the correctness of the system evaluation and the metrics choices
 
 class RecorderTests(unittest.TestCase):
     def _run(self, seconds=2.0):

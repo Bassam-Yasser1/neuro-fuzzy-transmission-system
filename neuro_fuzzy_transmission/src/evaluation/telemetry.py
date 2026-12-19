@@ -34,6 +34,7 @@ TELEMETRY_COLUMNS = (
     "ignition", "shifting",
 )
 
+# recording the surroundings of the session and the outputs of the car
 
 @dataclass(frozen=True)
 class ShiftEvent:

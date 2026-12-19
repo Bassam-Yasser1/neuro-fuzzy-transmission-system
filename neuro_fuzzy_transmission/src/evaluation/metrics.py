@@ -35,6 +35,7 @@ import numpy as np
 from src.evaluation.telemetry import SessionResult, ShiftEvent
 from src.hybrid.safety import STANDSTILL_RESET
 
+# check the metrics used
 
 @dataclass(frozen=True)
 class EvalSettings:

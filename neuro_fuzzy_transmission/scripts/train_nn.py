@@ -27,6 +27,7 @@ from src.neural_network.trainer import TrainConfig, regression_metrics, to_unit_
 from src.utils import paths  # noqa: E402
 from src.utils.config import load_hybrid_config, load_nn_config  # noqa: E402
 
+# train the base nn
 
 def load_dataset(path: Path):
     with np.load(path) as z:

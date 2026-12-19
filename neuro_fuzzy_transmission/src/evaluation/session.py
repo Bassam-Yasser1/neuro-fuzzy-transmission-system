@@ -16,6 +16,7 @@ from src.simulation.vehicle import Vehicle, VehicleState
 # A driver maps (simulation time, last vehicle state) -> (throttle %, brake %).
 Driver = Callable[[float, VehicleState], Tuple[float, float]]
 
+# simulate a session without gui
 
 def run_session(vehicle: Vehicle, controller: HybridController, driver: Driver, duration_s: float,
                 recorder: SessionRecorder, *, initial_speed_kmh: float = 0.0, initial_gear: int = 1,

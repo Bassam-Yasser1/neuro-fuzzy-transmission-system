@@ -1,5 +1,5 @@
 {
-  "active": "872de2aa5181",
+  "active": "a848d08e748c",
   "profiles": [
     {
       "id": "872de2aa5181",
@@ -9,10 +9,10 @@
       "mode": "auto",
       "duration_min": 1,
       "stats": {
-        "sessions": 516,
-        "distance_km": 746.4231,
-        "fuel_l": 155.794,
-        "drive_time_s": 30933.92
+        "sessions": 519,
+        "distance_km": 747.0222,
+        "fuel_l": 155.9809,
+        "drive_time_s": 30982.52
       },
       "learning": {
         "style": 0.9615,
@@ -27,12 +27,12 @@
       "created": "2026-12-17T17:59:17",
       "road": "city",
       "mode": "auto",
-      "duration_min": 5,
+      "duration_min": 1,
       "stats": {
-        "sessions": 500,
-        "distance_km": 553.5438,
-        "fuel_l": 74.5821,
-        "drive_time_s": 30000.0
+        "sessions": 501,
+        "distance_km": 553.816,
+        "fuel_l": 74.6603,
+        "drive_time_s": 30017.27
       },
       "learning": {
         "style": 0.3525,
@@ -49,10 +49,10 @@
       "mode": "auto",
       "duration_min": 5,
       "stats": {
-        "sessions": 501,
-        "distance_km": 294.9396,
-        "fuel_l": 25.3968,
-        "drive_time_s": 30039.55
+        "sessions": 502,
+        "distance_km": 295.045,
+        "fuel_l": 25.4302,
+        "drive_time_s": 30049.93
       },
       "learning": {
         "style": 0.1072,

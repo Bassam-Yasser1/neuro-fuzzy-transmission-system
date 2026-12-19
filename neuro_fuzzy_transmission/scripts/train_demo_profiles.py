@@ -32,6 +32,10 @@ from src.neural_network.labels import BRAKE, BRAKE_ON_PCT, THROTTLE  # noqa: E40
 from src.simulation.engine import IgnitionState  # noqa: E402
 from src.utils.config import AUTO_MODE, ROADS  # noqa: E402
 
+# test personalization
+# creates 3 demo profiles with different behaviors
+# runs the game without gui (headless = true)
+
 STYLES: Dict[str, DriverParams] = {
     # Harsher than the aggressive driver of the base dataset: near-full stabs and hard, short braking.
     "aggressive": replace(DRIVERS["aggressive"], accel_demand=(85, 100), cruise_demand=(50, 80),

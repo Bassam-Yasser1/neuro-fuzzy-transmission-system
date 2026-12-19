@@ -35,31 +35,44 @@ from src.utils.config import load_hybrid_config, load_nn_config  # noqa: E402
 
 DEMO_SCENARIOS = ("gentle_acceleration", "aggressive_acceleration", "steady_cruise", "uphill_climb")
 
+# evaluate the base nn, and evaluate the personalization 
 
+# loads the trained model from demand_nn.json
+# loads the dataset from driving_dataset.npz
 def test_metrics(model, data, te):
+#   loads the data
     X = data["X"][te]
+
+#   start predicting
     pred = model.predict(X)
+
+#   prediction
     heur = HeuristicDemandEstimator(load_hybrid_config().heuristic_rate_gain)
     hpred = np.array([heur.predict(x) for x in X])
+
     out = {"samples": int(te.sum()),
            "demand": regression_metrics(pred[:, 0], data["demand"][te]),
            "demand_heuristic_baseline": regression_metrics(hpred, data["demand"][te]),
            "demand_throttle_copy_baseline": regression_metrics(X[:, 0], data["demand"][te]),
            "style": regression_metrics(pred[:, 1], data["style"][te])}
+    # episode splitting
     # Per-episode style: mean output over the episode, nearest class value.
     classes = np.array([STYLE_VALUE[c] for c in DRIVER_CLASSES])
     eps = np.unique(data["episode"][te])
     correct, per_class = 0, {c: [] for c in DRIVER_CLASSES}
+
     for e in eps:
         m = data["episode"] == e
-        mean_style = float(np.mean(model.predict(data["X"][m])[:, 1]))
+        mean_style = float(np.mean(model.predict(data["X"][m])[:, 1]))  # mean of the style score over the session 
         cls = DRIVER_CLASSES[int(data["cls"][m][0])]
         per_class[cls].append(mean_style)
         correct += DRIVER_CLASSES[int(np.argmin(np.abs(classes - mean_style)))] == cls
-    out["style_episode_accuracy"] = correct / len(eps)
+    # evaluating the estimation
+    out["style_episode_accuracy"] = correct / len(eps)  # compare the predicted style score to the actual score of the user 
     out["style_episode_mean_by_class"] = {c: float(np.mean(v)) for c, v in per_class.items()}
     return out, pred
 
+#   evaluates whether the personalization affects the behavior of the car
 
 def personalization_demo(base, data, te, dt, n_sessions, log=print):
     pcfg = dataclasses.replace(load_nn_config().personalization, sample_every_n_steps=1)

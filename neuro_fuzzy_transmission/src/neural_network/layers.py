@@ -7,6 +7,7 @@ import numpy as np
 
 from src.neural_network.activations import ACTIVATIONS
 
+# forward and backpropagation logic
 
 class Dense:
     """``a = activation(x @ W + b)``; ``W`` has shape (n_in, n_out).

@@ -1,5 +1,5 @@
 {
-  "model": "C:\\Users\\hp\\Desktop\\neuro_fuzzy_transmission_A5\\neuro_fuzzy_transmission\\data\\models\\demand_nn.json",
+  "model": "C:\\Users\\hp\\Desktop\\neuro_fuzzy_transmission\\neuro_fuzzy_transmission\\data\\models\\demand_nn.json",
   "test": {
     "samples": 81000,
     "demand": {

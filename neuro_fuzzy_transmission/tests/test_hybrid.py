@@ -21,6 +21,8 @@ VCFG = load_vehicle_config()
 HCFG = load_hybrid_config()
 UP, DOWN, KEEP = ShiftRequest.UPSHIFT, ShiftRequest.DOWNSHIFT, ShiftRequest.MAINTAIN
 
+# tests the whole pipeline
+# feature extractor -> nn estimator -> fuzzy controller -> safety layer -> decision making
 
 def running_vehicle(speed_kmh=60.0, gear=3, grade=0.0):
     v = Vehicle(VCFG, ConstantGradientRoad(grade))

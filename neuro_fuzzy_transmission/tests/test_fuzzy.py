@@ -18,6 +18,7 @@ def args(demand=50, rpm=3200, load=50, grad=0, brake=0):
     return dict(driver_demand=demand, engine_rpm=rpm, engine_load=load,
                 road_gradient=grad, brake_pressure=brake)
 
+# unit testing for the fuzzy controler independently from the whole system
 
 class MembershipTests(unittest.TestCase):
     def test_trapezoid_shape(self):

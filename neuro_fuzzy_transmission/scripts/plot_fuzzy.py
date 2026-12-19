@@ -16,6 +16,7 @@ import numpy as np
 from src.fuzzy import FuzzyController
 from src.utils import paths
 
+# draws graphs to show the fuzzy controller
 
 def plot_memberships(c: FuzzyController, out: Path) -> None:
     variables = list(c.config.inputs.items()) + [("shift_score", c.config.output)]

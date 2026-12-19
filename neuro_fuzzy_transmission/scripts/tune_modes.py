@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.evaluation.tuning import probe_modes, upshift_speed  # noqa: E402
 from src.utils.config import load_fuzzy_config  # noqa: E402
 
+# test the effect of the mode bias on the decisions
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

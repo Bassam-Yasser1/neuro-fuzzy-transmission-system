@@ -27,6 +27,9 @@ from src.hybrid.estimators import HeuristicDemandEstimator, create_estimator  # 
 from src.utils import paths  # noqa: E402
 from src.utils.config import load_hybrid_config, load_vehicle_config  # noqa: E402
 
+# compare the nn output with the heuristic
+# tells us the effect of nn on the system
+
 METRICS = ("l_per_100km", "total_shifts", "shift_hunting_events", "rejected_shift_requests",
            "response_time_s", "time_in_range_pct")
 ESTIMATORS = ("neural_network", "heuristic")

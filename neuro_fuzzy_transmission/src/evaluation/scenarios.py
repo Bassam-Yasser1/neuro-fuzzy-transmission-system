@@ -21,6 +21,8 @@ from src.simulation.vehicle import VehicleState
 
 Command = Tuple[float, float]
 
+# defines the scenarios the car can go through
+# gentle acceleration, aggresive acceleration, steady cruise, uphill climb, downhill, decelration braking
 
 def _clip(x: float, lo: float, hi: float) -> float:
     return min(hi, max(lo, x))

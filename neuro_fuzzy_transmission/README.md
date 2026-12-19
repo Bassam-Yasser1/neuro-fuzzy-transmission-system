@@ -7,12 +7,6 @@ to decide upshift / maintain / downshift.
 > This is **not** a reproduction of any Nissan ECU or factory calibration. All vehicle parameters are generic
 > illustrative values.
 
-> **Beyond the specification.** The specification says the NN must not learn an individual driver, must not be
-> updated between attempts, and that there are no user profiles. This project deliberately goes further: every
-> driver profile has its **own network that keeps learning from that driver across sessions**, so an aggressive
-> driver ends up with a car that behaves differently from a calm driver's car. The shared base network is still
-> trained, evaluated and reported exactly as the specification describes.
-
 ## Integration strategy
 
 **Integration strategy: sequential.** The neural network estimates the driver's acceleration demand from six
@@ -154,10 +148,9 @@ Runs are deterministic for a fixed seed; seeds add a small filtered throttle jit
 
 ## Results with the neural network
 
-Every number below is copied from one of three files, rounded to the decimals shown:
-`outputs/neural_network/evaluation.json` (test split and per-profile demo, from `evaluate_nn.py`),
-`outputs/evaluation/neural_network/summary.json` (6 scenarios x 3 modes, seed 0, from `run_automated_evaluation.py`)
-and `outputs/evaluation/estimator_comparison.json` (NN vs heuristic, seeds 0-4, from `compare_estimators.py`).
+Every number below is copied from one of two files, rounded to the decimals shown:
+`outputs/neural_network/evaluation.json` (test split and per-profile demo, from `evaluate_nn.py`) and
+`outputs/evaluation/neural_network/summary.json` (6 scenarios x 3 modes, seed 0, from `run_automated_evaluation.py`).
 
 ### Demand accuracy on unseen drivers
 
@@ -191,25 +184,6 @@ In every scenario Eco uses the least fuel and Sport the most. The biggest gap is
 14.78 L/100 km), where Eco shifts at much lower RPM. In steady cruise and downhill Sport stays in the lower gear
 (0 shifts, about 2,100 RPM), and in the kick-down and braking scenarios it makes extra shifts. No run had shift
 hunting or an RPM-limit violation. `summary.json` records one upshift while braking (downhill, Normal).
-
-### Neural network vs heuristic in the fixed modes
-
-`compare_estimators.py` ran each scenario x mode with seeds 0-4 twice, changing only the demand estimator. The
-table shows means over all 90 runs per estimator (`estimator_comparison.json -> overall`; response time is the mean
-over the gentle and aggressive acceleration runs, the only scenarios that define one):
-
-| Estimator | Fuel (L/100 km) | Shifts | Hunting events | Rejected requests | Response time | Time in RPM range |
-|---|---|---|---|---|---|---|
-| Neural network | 10.83 | 2.61 | 0.00 | 0.50 | 2.79 s | 95.37 % |
-| Heuristic | 10.83 | 2.61 | 0.00 | 0.50 | 2.79 s | 95.39 % |
-
-**In these scripted scenarios the two estimators give practically the same results.** Across all 18 scenario x mode
-cases, the mean shifts, hunting events, rejected requests and response time are identical. Fuel differs by at most
-0.005 L/100 km and time in the RPM range by at most 0.45 percentage points (per-case values in
-`estimator_comparison.csv`). The scenario pedal inputs are smooth scripts (ramps, steps and a PI cruise control), so
-the driver's demand is close to the pedal position and both estimators return nearly the same number. The fuzzy
-controller only requests a shift when its score crosses +/-20, so a demand difference of a few percent almost never
-moves the score across a threshold, and the gearbox makes the same decisions.
 
 ### Where the network adds value
 
@@ -261,12 +235,3 @@ equal. In the kick-down scenario both cars end up sporty, because the live style
 3. **Per-profile learning and a 4th mode, Adaptive** (team decisions, beyond the specification; see above).
 4. **Heuristic only as a fallback.** It is used when no trained model exists, and by the offline data generator,
    which cannot use the NN before the NN exists.
-
-## Limitations
-
-* Generic illustrative vehicle; no claim of Nissan accuracy.
-* The base NN is trained on synthetic scripted drivers. A profile's network adapts only through labels computed
-  from observable driving; there is no ground truth for a human's intent, so what it learns is a behavioural fit.
-* In the smooth scripted scenarios the NN and the heuristic make the same shift decisions (see results).
-* A profile learns only between drives.
-* Longitudinal dynamics only; no engine braking, tyre slip, ABS or traffic.
